@@ -52,4 +52,7 @@ def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, he
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ValueError('Upstream body limit exceeded')
-    return json.loads(body)
+    try:
+        return json.loads(body)
+    except RecursionError:
+        raise ValueError('Upstream body is nested too deeply') from None

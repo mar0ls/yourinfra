@@ -1,5 +1,5 @@
-import math
 import os
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.db import transaction
@@ -10,6 +10,8 @@ from .models import MonitorSync, Observation, Service
 from .transport import request_json
 
 PHASES = {'up', 'down', 'pending', 'recovering', 'unknown'}
+MAX_LATENCY_MS = 10 ** 9
+CLOCK_SKEW = timedelta(minutes=5)
 
 
 def sample_fields(sample):
@@ -17,9 +19,12 @@ def sample_fields(sample):
         raise ValueError('Invalid uptime sample')
     ts = parse_datetime(sample['timestamp'])
     ms = sample.get('latency_ms')
+    # The range test also rejects NaN, infinity and integers too large for a float.
     if (ts is None or timezone.is_naive(ts) or type(sample.get('up')) is not bool
-            or type(ms) not in (float, int) or not math.isfinite(ms) or ms < 0):
+            or type(ms) not in (float, int) or not 0 <= ms <= MAX_LATENCY_MS):
         raise ValueError('Invalid uptime sample fields')
+    if ts > timezone.now() + CLOCK_SKEW:
+        raise ValueError('Uptime sample from the future')
     return {'timestamp': ts, 'up': sample['up'], 'latency_ms': ms}
 
 
@@ -38,7 +43,7 @@ def apply_snapshot(snapshot):
         if type(ident) is not int or ident < 1 or ident in remote or type(monitor.get('enabled')) is not bool:
             raise ValueError('Invalid or duplicate uptime monitor ID')
         remote[ident] = entry
-    cutoff = timezone.now() - timezone.timedelta(days=30)
+    cutoff = timezone.now() - timedelta(days=30)
     count = 0
     for service in Service.objects.select_for_update().order_by('pk'):
         entry = remote.get(service.uptime_id)
