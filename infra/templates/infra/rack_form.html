@@ -1,0 +1,19 @@
+{% extends 'infra/base.html' %}
+{% block title %}{% if creating %}Add rack{% else %}Edit rack{% endif %} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'rack_list' %}">Racks</a><span aria-hidden="true">/</span><span>{% if creating %}New rack{% else %}Edit{% endif %}</span></nav>
+<div class="page-head"><h1>{% if creating %}Add rack{% else %}Edit rack{% endif %}</h1></div>
+{% if conflict %}<p class="alert alert-danger" role="alert">{{ conflict }}{% if not creating %} <a href="{% url 'rack_edit' rack_pk %}">Reload the current record</a>{% endif %}</p>{% endif %}
+{% if form.errors %}<p class="alert alert-danger" role="alert">Nothing was saved. Correct the fields marked below.</p>{% endif %}
+<form method="post" class="record-form narrow" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="state" value="{{ state }}">
+  {% for error in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+  <section class="panel"><div class="form-grid">
+    {% include 'infra/_field.html' with field=form.name %}
+    {% include 'infra/_field.html' with field=form.location %}
+    {% include 'infra/_field.html' with field=form.units %}
+  </div></section>
+  <div class="form-actions"><button class="button primary">{% if creating %}Add rack{% else %}Save changes{% endif %}</button><a class="button ghost" href="{% url 'rack_list' %}">Cancel</a></div>
+</form>
+{% endblock %}

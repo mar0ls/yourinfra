@@ -1,0 +1,37 @@
+{% extends 'infra/base.html' %}
+{% block title %}CSV import · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>Device import</h1><p class="subtitle">Upload, review the preview, then approve. Nothing is written before that.</p></div></div>
+{% if error %}<p class="alert alert-danger" id="import-error" role="alert">{{ error }}</p>{% endif %}
+<section class="panel">
+<div class="panel-head"><h2>1. Prepare the file</h2><a class="button" href="{% url 'import_template' %}" download>{% include 'infra/_icon.html' with name='download' %}Download CSV template</a></div>
+<p class="muted">The template is filled in with example devices: a router, a switch, a server, virtual machines and more. Replace them with yours.</p>
+<details><summary>How to fill it in</summary>
+<table class="data cards"><thead><tr><th scope="col">Column</th><th scope="col">What goes in it</th></tr></thead><tbody>
+<tr><td class="primary-cell"><code>asset_id</code></td><td data-label="Meaning">Required. Your own unique identifier, e.g. SRV-001.</td></tr>
+<tr><td class="primary-cell"><code>name</code></td><td data-label="Meaning">Required. Device or host name.</td></tr>
+<tr><td class="primary-cell"><div><code>vendor</code>, <code>model</code></div></td><td data-label="Meaning">Manufacturer and model.</td></tr>
+<tr><td class="primary-cell"><div><code>serial</code>, <code>service_tag</code></div></td><td data-label="Meaning">Identifiers, also used to match devices already in the inventory.</td></tr>
+<tr><td class="primary-cell"><code>location</code></td><td data-label="Meaning">Where it is when not in a rack. For a virtual machine, e.g. its host.</td></tr>
+<tr><td class="primary-cell"><code>ip</code></td><td data-label="Meaning">One address without a prefix, e.g. 192.0.2.10.</td></tr>
+<tr><td class="primary-cell"><code>role</code></td><td data-label="Meaning">What the address is for; “management” if empty.</td></tr>
+</tbody></table>
+<p class="muted">UTF-8, commas or semicolons, at most 200 rows. Rack position, MAC address, warranty and notes are added on the device form.</p>
+</details>
+</section>
+<section class="panel"><div class="panel-head"><h2>2. Upload and review</h2></div><form method="post" enctype="multipart/form-data"><label for="csv">UTF-8 CSV file</label>{% csrf_token %}<input name="csv" id="csv" type="file" accept=".csv,text/csv" required aria-describedby="csv-help{% if error %} import-error{% endif %}"><p class="muted csv-columns" id="csv-help">Required: <code>asset_id</code>, <code>name</code>. Optional: <code>vendor</code>, <code>model</code>, <code>serial</code>, <code>service_tag</code>, <code>location</code>, <code>ip</code>, <code>role</code>. Rows are matched by asset ID, serial number or Service Tag. The import fills gaps and never overwrites existing values.</p><button class="button{% if not rows %} primary{% endif %}">Preview import</button></form></section>
+{% if rows %}<section class="panel">
+  <div class="panel-head"><h2>Rows to review ({{ rows|length }})</h2></div>
+  <ul class="rows">{% for row in rows %}<li class="import-row"><div>
+    <p><span class="tag{% if row.action == 'create' %} tag-accent{% endif %}">{% if row.action == 'create' %}Add{% elif row.action == 'update' %}Update{% else %}Unchanged{% endif %}</span>
+    {% if row.pk %}<a href="{% url 'device' row.pk %}">{{ row.name }}</a>{% else %}<strong>{{ row.name }}</strong>{% endif %} <code>{{ row.asset_id }}</code></p>
+    {% if row.source != row.asset_id %}<span>Identifier in the file: <code>{{ row.source }}</code></span>{% endif %}
+    {% for field, value in row.fields.items %}<span><code>{{ field }}</code>: {{ value }}</span>{% endfor %}
+    {% if row.ip %}<span>IP: <code>{{ row.ip }}</code> · {{ row.role }}</span>{% endif %}
+    {% for holder in row.shared_with %}<span class="warning">Duplicate IP: {{ row.ip }} is also on {{ holder }}</span>{% endfor %}
+  </div></li>{% endfor %}</ul>
+  <form method="post">{% csrf_token %}<input type="hidden" name="approval" value="{{ approval }}">
+    {% if needs_confirmation %}<label class="check"><input type="checkbox" name="allow_duplicate" value="on" required> Import the duplicate IP addresses anyway</label>{% endif %}
+    <button class="button primary">Approve import</button></form>
+</section>{% endif %}
+{% endblock %}

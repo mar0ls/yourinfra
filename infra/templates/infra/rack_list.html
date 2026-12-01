@@ -1,0 +1,20 @@
+{% extends 'infra/base.html' %}
+{% block title %}Racks · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><h1>Racks</h1><p class="subtitle">Where equipment is mounted and how much room is left.</p></div>
+  {% if perms.infra.add_rack %}<div class="actions"><a class="button primary" href="{% url 'rack_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add rack</a></div>{% endif %}
+</div>
+{% if rows %}
+<ul class="tiles">
+{% for row in rows %}<li class="panel tile">
+  <div class="tile-head"><div><h2>{% if perms.infra.view_device %}<a href="{% url 'rack' row.rack.pk %}">{{ row.rack.name }}</a>{% else %}{{ row.rack.name }}{% endif %}</h2><p class="muted">{{ row.rack.location }}</p></div><span class="tag">{{ row.rack.units }}U</span></div>
+  {% if row.usage %}<meter min="0" max="{{ row.rack.units }}" value="{{ row.usage.used }}" aria-label="Used units">{{ row.usage.percent }}%</meter>
+  <p>{{ row.usage.free }}U free · {{ row.usage.devices }} device{{ row.usage.devices|pluralize }}</p>{% endif %}
+  {% if perms.infra.change_rack %}<p class="links"><a href="{% url 'rack_edit' row.rack.pk %}">Edit</a></p>{% endif %}
+</li>{% endfor %}
+</ul>
+{% else %}
+<section class="panel empty"><p>No racks yet.</p>{% if perms.infra.add_rack %}<a class="button primary" href="{% url 'rack_add' %}">Add your first rack</a>{% endif %}</section>
+{% endif %}
+{% endblock %}

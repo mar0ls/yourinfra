@@ -1,0 +1,34 @@
+{% extends "admin/base_site.html" %}
+{% load infra_extras log %}
+
+{% block bodyclass %}{{ block.super }} dashboard{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block content_title %}<h1>Administration</h1><p class="yi-lead">Accounts and API keys, deleting records, and bulk fixes. Day-to-day editing happens in <a href="{% url 'dashboard' %}">the application</a>.</p>{% endblock %}
+
+{% block content %}
+{% for section in app_list|admin_sections %}
+<section class="yi-section-block">
+  <h2>{{ section.title }}</h2>
+  <p>{{ section.description }}</p>
+  <ul class="yi-cards">
+    {% for model in section.models %}
+    <li class="model-{{ model.object_name|lower }}">
+      <div>{% if model.admin_url %}<a class="yi-card-title" href="{{ model.admin_url }}">{{ model.name }}</a>{% else %}<span class="yi-card-title">{{ model.name }}</span>{% endif %}
+      {% if model.hint %}<span>{{ model.hint }}</span>{% endif %}</div>
+      {% if model.add_url %}<a class="yi-button" href="{{ model.add_url }}" aria-label="Add: {{ model.name }}">+ Add</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% empty %}<p>You do not have permission to view or edit anything here.</p>{% endfor %}
+
+{% get_admin_log 5 as admin_log for_user user %}
+{% if admin_log %}
+<section class="yi-section-block">
+  <h2>Your recent changes here</h2>
+  <ul class="yi-log">{% for entry in admin_log %}<li>{% if entry.is_deletion or not entry.get_admin_url %}{{ entry.object_repr }}{% else %}<a href="{{ entry.get_admin_url }}">{{ entry.object_repr }}</a>{% endif %}<span>{% if entry.is_addition %}Added{% elif entry.is_change %}Changed{% else %}Deleted{% endif %} · {{ entry.action_time|date:'Y-m-d H:i' }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block sidebar %}{% endblock %}

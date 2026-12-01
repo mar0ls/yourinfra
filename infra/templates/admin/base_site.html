@@ -1,0 +1,42 @@
+{% extends "admin/base.html" %}
+{% load static i18n infra_extras %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | YourInfra administration{% endblock %}
+
+{% comment %}The theme chosen in the application applies here too, instead of Django's own switch.{% endcomment %}
+{% block dark-mode-vars %}
+<link rel="icon" type="image/svg+xml" href="{% static 'infra/favicon.svg' %}">
+<script src="{% static 'infra/theme.js' %}"></script>
+{% endblock %}
+
+{% block responsive %}{{ block.super }}<link rel="stylesheet" href="{% static 'infra/admin-theme.css' %}">{% endblock %}
+
+{% block header %}
+<header id="header">
+  <a class="yi-brand" href="{% url 'dashboard' %}">{% include 'infra/_logo.html' %}<span>YourInfra</span></a>
+  <a class="yi-section" href="{% url 'admin:index' %}">Administration</a>
+  <a class="yi-button yi-back" href="{% url 'dashboard' %}">← Back to the app</a>
+  {% if has_permission %}<button type="button" class="yi-button yi-menu needs-js" id="menu-toggle" aria-expanded="false" aria-controls="sidebar">Menu</button>{% endif %}
+</header>
+{% if has_permission %}
+<div class="yi-sidebar" id="sidebar">
+  <nav aria-label="Administration">
+    <a class="yi-narrow-only" href="{% url 'dashboard' %}">← Back to the app</a>
+    <a href="{% url 'admin:index' %}"{% if request.path == '/admin/' %} aria-current="page"{% endif %}>All sections</a>
+    {% for section in available_apps|admin_sections %}
+    <p>{{ section.title }}</p>
+    {% for model in section.models %}{% if model.admin_url %}<a href="{{ model.admin_url }}"{% if model.admin_url in request.path %} aria-current="page"{% endif %}>{{ model.name }}</a>{% endif %}{% endfor %}
+    {% endfor %}
+  </nav>
+  <div class="yi-foot">
+    <button type="button" class="needs-js" id="theme-toggle"><span id="theme-label">Theme: system</span></button>
+    {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}">Change password</a>{% endif %}
+    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form>
+    <span>Signed in as <strong>{{ user.get_username }}</strong></span>
+  </div>
+</div>
+<div class="yi-scrim" id="scrim" hidden></div>
+{% endif %}
+{% endblock %}
+
+{% block extrabody %}<script src="{% static 'infra/app.js' %}" defer onerror="document.documentElement.classList.remove('js')"></script>{% endblock %}

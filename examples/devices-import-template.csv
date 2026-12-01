@@ -1,0 +1,10 @@
+asset_id,name,vendor,model,serial,service_tag,location,ip,role
+NET-001,edge-router,MikroTik,RB5009,SN-EXAMPLE-001,,Server cabinet,192.0.2.1,management
+NET-002,core-switch,Ubiquiti,USW-24,SN-EXAMPLE-002,,Server cabinet,192.0.2.2,management
+SRV-001,pve-node-1,Dell,PowerEdge R640,SN-EXAMPLE-003,TAG0001,Server cabinet,192.0.2.10,management
+NAS-001,backup-nas,Synology,DS923+,SN-EXAMPLE-004,,Server cabinet,192.0.2.20,data
+VM-101,wiki,,,,,pve-node-1,192.0.2.101,data
+VM-102,monitoring,,,,,pve-node-1,192.0.2.102,data
+AP-001,"access point, hallway",Ubiquiti,U6-Pro,SN-EXAMPLE-005,,Hallway,192.0.2.30,management
+UPS-001,ups-main,APC,SMT1500,SN-EXAMPLE-006,,Server cabinet,,
+PRN-001,office-printer,Brother,HL-L2350DW,,,Office,192.0.2.50,

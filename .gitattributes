@@ -1,0 +1,9 @@
+# Normalize line endings everywhere, regardless of the contributor's OS.
+* text=auto eol=lf
+
+# Keep auto-generated migrations out of GitHub's language/diff stats.
+infra/migrations/*.py linguist-generated=true
+
+*.svg text eol=lf
+*.png binary
+*.sqlite3 binary

@@ -1,0 +1,66 @@
+{% extends 'infra/base.html' %}
+{% block title %}Devices · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><h1>Devices</h1><p class="subtitle">Everything in the inventory, in or out of a rack.</p></div>
+  {% if perms.infra.add_device %}<div class="actions">{% if perms.infra.add_address %}<a class="button" href="{% url 'import_csv' %}">{% include 'infra/_icon.html' with name='upload' %}Import CSV</a>{% endif %}<a class="button primary" href="{% url 'device_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add device</a></div>{% endif %}
+</div>
+<nav class="chips" aria-label="Quick filters">
+  {% for label, query, active in chips %}<a class="chip" href="?{{ query }}"{% if active %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+<form class="panel filters" method="get">
+  <div class="input-row">
+    <div class="search-field">{% include 'infra/_icon.html' with name='search' %}<label for="q" class="visually-hidden">Search</label><input type="search" id="q" name="q" value="{{ filters.q }}" maxlength="120" placeholder="Name, asset ID, serial, IP or MAC"></div>
+    <button class="button primary">Apply filters</button>
+  </div>
+  <details class="more-filters"{% if more_filters %} open{% endif %}><summary>More filters and sorting{% if more_filters %} ({{ more_filters }} in use){% endif %}</summary>
+  <div class="filter-grid">
+    <div><label for="location">Location</label><input id="location" name="location" value="{{ filters.location }}" maxlength="120"></div>
+    {% if racks %}<div><label for="rack">Rack</label><select id="rack" name="rack"><option value="">Any</option>{% for rack in racks %}<option value="{{ rack.pk }}"{% if filters.rack == rack.pk|stringformat:"d" %} selected{% endif %}>{{ rack }}</option>{% endfor %}</select></div>{% endif %}
+    <div><label for="placement">Placement</label><select id="placement" name="placement"><option value="">Any</option>{% for value, label in placement_options.items %}<option value="{{ value }}"{% if filters.placement == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="vendor">Vendor</label><select id="vendor" name="vendor"><option value="">Any</option>{% for vendor in vendors %}<option{% if filters.vendor|lower == vendor|lower %} selected{% endif %}>{{ vendor }}</option>{% endfor %}</select></div>
+    <div><label for="warranty">Warranty</label><select id="warranty" name="warranty"><option value="">Any</option>{% for value, label in warranty_options.items %}<option value="{{ value }}"{% if filters.warranty == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="addresses">Addresses</label><select id="addresses" name="addresses"><option value="">Any</option>{% for value, label in address_options.items %}<option value="{{ value }}"{% if filters.addresses == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="sort">Sort by</label><select id="sort" name="sort">{% for value, label in sort_options.items %}<option value="{{ value }}"{% if filters.sort == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  </div>
+  </details>
+  {% if filtered %}<p class="filter-state"><a href="{% url 'device_list' %}">Clear filters</a><span class="muted">Bookmark this page to keep these filters.</span></p>{% endif %}
+</form>
+{% if filters.ip_match %}<p class="alert">Showing addresses that start with <code>{{ filters.q }}</code>. <a href="?q={{ filters.q|urlencode }}">Exact address only</a></p>
+{% elif longer_count %}<p class="alert">Showing the exact address <code>{{ filters.q }}</code>. <a href="?{{ longer_query }}">{{ longer_count }} more device{{ longer_count|pluralize }} with addresses starting with it</a></p>{% endif %}
+<section class="panel flush" aria-labelledby="device-results">
+  <h2 id="device-results" class="table-title">{{ page.paginator.count }} device{{ page.paginator.count|pluralize }}{% if filtered %} matching{% endif %}</h2>
+  {% if page.object_list %}
+  <table class="data cards">
+    <thead><tr><th scope="col">Device</th>{% if show_services %}<th scope="col">Services</th>{% endif %}<th scope="col">Position</th><th scope="col">Addresses</th><th scope="col">Vendor / model</th><th scope="col">Warranty until</th>{% if perms.infra.change_device %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for device in page.object_list %}
+    <tr>
+      <td class="primary-cell"><a class="row-title" href="{% url 'device' device.pk %}">{{ device.name }}</a><code>{{ device.asset_id }}</code></td>
+      {% if show_services %}<td data-label="Services"{% if not device.service_state %} class="is-empty"{% endif %}>{% if device.service_state %}{% include 'infra/_state.html' with state=device.service_state %}{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
+      <td data-label="Position"><div>{% if device.rack_id %}{{ device.rack }}<span class="sub">U{{ device.start_u }} · {{ device.height_u }}U</span>{% else %}{{ device.position }}{% endif %}</div></td>
+      <td data-label="Addresses"{% if not device.addresses.all %} class="is-empty"{% endif %}><div>{% for address in device.addresses.all %}<span class="address"><code>{{ address.ip|default:address.mac }}</code>{% if address.ip in duplicate_ips %}<a class="tag tag-warning" href="?q={{ address.ip|urlencode }}">Duplicate</a>{% endif %}</span>{% empty %}<span class="muted">—</span>{% endfor %}</div></td>
+      <td data-label="Vendor / model"{% if not device.vendor and not device.model %} class="is-empty"{% endif %}><div>{{ device.vendor|default:'—' }}{% if device.model %}<span class="sub">{{ device.model }}</span>{% endif %}</div></td>
+      <td data-label="Warranty until"{% if not device.warranty_until %} class="is-empty"{% endif %}><div>{% if device.warranty_until %}<time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% if device.warranty_expired %}<span class="sub error">Expired</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</div></td>
+      {% if perms.infra.change_device %}<td class="action-cell"><a class="button ghost" href="{% url 'device_edit' device.pk %}?next={{ request.get_full_path|urlencode:'' }}" aria-label="Edit {{ device.name }}">{% include 'infra/_icon.html' with name='edit' %}<span>Edit</span></a></td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if page.paginator.num_pages > 1 %}
+  <nav class="pager" aria-label="Pages">
+    {% if page.has_previous %}<a class="button" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page.previous_page_number }}">← Previous</a>{% endif %}
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="button" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page.next_page_number }}">Next →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif filtered %}
+  <div class="empty"><p>No devices match these filters.</p><a class="button" href="{% url 'device_list' %}">Clear filters</a></div>
+  {% else %}
+  <div class="empty"><p>The inventory is empty.</p>
+    {% if perms.infra.add_device %}<a class="button primary" href="{% url 'device_add' %}">Add your first device</a>{% endif %}
+    {% if perms.infra.add_device and perms.infra.add_address %}<a href="{% url 'import_csv' %}">or import a CSV file</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

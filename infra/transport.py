@@ -1,0 +1,55 @@
+import hashlib
+import json
+import socket
+import ssl
+from http.client import HTTPSConnection
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _pinned_connection(fingerprint):
+    expected = fingerprint.lower().replace(':', '')
+
+    class PinnedHTTPSConnection(HTTPSConnection):
+        def connect(self):
+            context = ssl._create_unverified_context()
+            sock = socket.create_connection((self.host, self.port), self.timeout)
+            self.sock = context.wrap_socket(sock, server_hostname=self.host)
+            actual = hashlib.sha256(self.sock.getpeercert(binary_form=True) or b'').hexdigest()
+            if actual != expected:
+                raise URLError(f'TLS certificate fingerprint mismatch (expected {expected}, got {actual}).')
+
+    return PinnedHTTPSConnection
+
+
+class _PinnedHTTPSHandler(HTTPSHandler):
+    def __init__(self, fingerprint):
+        super().__init__()
+        self._connection_class = _pinned_connection(fingerprint)
+
+    def https_open(self, req):
+        return self.do_open(self._connection_class, req)
+
+
+def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, headers=None, fingerprint=None):
+    merged = {'Accept': 'application/json'}
+    if token:
+        merged['Authorization'] = f'Bearer {token}'
+    if headers:
+        merged.update(headers)
+    if data is not None:
+        merged['Content-Type'] = 'application/json'
+    request = Request(url, data=json.dumps(data).encode() if data is not None else None, headers=merged)
+    handlers = [ProxyHandler({}), NoRedirect()]
+    if fingerprint:
+        handlers.append(_PinnedHTTPSHandler(fingerprint))
+    with build_opener(*handlers).open(request, timeout=timeout) as response:
+        body = response.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        raise ValueError('Upstream body limit exceeded')
+    return json.loads(body)

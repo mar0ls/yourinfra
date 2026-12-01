@@ -1,0 +1,68 @@
+{% extends 'infra/base.html' %}
+{% block title %}{% if creating %}Add device{% else %}Edit {{ form.instance.name }}{% endif %} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'device_list' %}">Devices</a><span aria-hidden="true">/</span>{% if creating %}<span>New device</span>{% else %}<a href="{% url 'device' device_pk %}">Device page</a>{% endif %}</nav>
+<div class="page-head"><h1>{% if creating %}Add device{% else %}Edit device{% endif %}</h1></div>
+{% if conflict %}<p class="alert alert-danger" role="alert">{{ conflict }}{% if not creating %} <a href="{% url 'device_edit' device_pk %}">Reload the current record</a>{% endif %}</p>{% endif %}
+{% if form.errors or formset.total_error_count %}<p class="alert alert-danger" role="alert">Nothing was saved. Correct the fields marked below.</p>{% endif %}
+<form method="post" class="record-form" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="state" value="{{ state }}">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  {% if duplicates %}
+  <div class="alert alert-warning duplicate-ip" role="alert">{% include 'infra/_icon.html' with name='alert' %}<div>
+    <p><strong>Nothing was saved yet.</strong> This IP is already in use:</p>
+    <ul>{% for holder in duplicates %}<li><code>{{ holder.ip }}</code> is recorded on <a href="{% url 'device' holder.device_id %}" target="_blank" rel="noopener">{{ holder.device }}</a></li>{% endfor %}</ul>
+    <p>That can be right for separate private networks or a virtual address. Otherwise change the IP below.</p>
+    {% for ip in duplicate_ips %}<input type="hidden" name="duplicate_ip" value="{{ ip }}">{% endfor %}
+    <label class="check"><input type="checkbox" name="allow_duplicate" value="on"> Save anyway</label>
+  </div></div>
+  {% endif %}
+  {% for error in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+  <section class="panel"><div class="panel-head"><h2>Identity</h2></div><div class="form-grid">
+    {% include 'infra/_field.html' with field=form.asset_id %}
+    {% include 'infra/_field.html' with field=form.name %}
+    {% include 'infra/_field.html' with field=form.vendor %}
+    {% include 'infra/_field.html' with field=form.model %}
+    {% include 'infra/_field.html' with field=form.serial %}
+    {% include 'infra/_field.html' with field=form.service_tag %}
+  </div></section>
+  <section class="panel"><div class="panel-head"><h2>Location</h2>{% if form.rack and perms.infra.add_rack %}<a href="{% url 'rack_add' %}">New rack</a>{% endif %}</div>
+    {% if form.rack %}<p class="muted">Pick a rack and the lowest U the device occupies, or leave the rack empty and describe the location.</p>{% else %}<p class="muted">Changing the rack position requires permission to view racks.</p>{% endif %}
+    <div class="form-grid">
+    {% if form.rack %}
+      {% include 'infra/_field.html' with field=form.rack %}
+      {% include 'infra/_field.html' with field=form.start_u %}
+      {% include 'infra/_field.html' with field=form.height_u %}
+      {% include 'infra/_field.html' with field=form.face %}
+    {% endif %}
+    {% include 'infra/_field.html' with field=form.location %}
+  </div></section>
+  {% if formset %}
+  <section class="panel"><div class="panel-head"><h2>Addresses</h2></div>
+    <p class="muted">Each address needs an IP or a MAC.</p>
+    {% if free_networks %}
+    <div class="free-ip needs-js">
+      <div><label for="free-network">Take a free address from</label>
+      <select id="free-network">{% for offer in free_networks %}<option value="{{ offer.free|join:' ' }}">{{ offer.subnet.cidr }}{% if offer.subnet.name %} · {{ offer.subnet.name }}{% endif %}</option>{% endfor %}</select></div>
+      <button type="button" class="button" id="free-fill">Fill first free IP</button>
+      <p class="muted" id="free-status" role="status">Free means not recorded in the inventory.</p>
+    </div>
+    {% endif %}
+    {{ formset.management_form }}
+    {% for error in formset.non_form_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+    <div id="address-rows">{% for row in formset %}{% include 'infra/_address_row.html' %}{% endfor %}</div>
+    {% if formset.can_add %}
+    <template id="address-template">{% with row=formset.empty_form %}{% include 'infra/_address_row.html' %}{% endwith %}</template>
+    <button type="button" class="button" id="address-add" hidden>{% include 'infra/_icon.html' with name='plus' %}Add another address</button>
+    {% endif %}
+  </section>
+  {% endif %}
+  <section class="panel"><div class="panel-head"><h2>Support and notes</h2></div><div class="form-grid">
+    {% include 'infra/_field.html' with field=form.management_url %}
+    {% include 'infra/_field.html' with field=form.warranty_until %}
+  </div>{% include 'infra/_field.html' with field=form.notes %}</section>
+  <div class="form-actions"><button class="button primary">{% if creating %}Add device{% else %}Save changes{% endif %}</button><a class="button ghost" href="{% if next %}{{ next }}{% elif creating %}{% url 'device_list' %}{% else %}{% url 'device' device_pk %}{% endif %}">Cancel</a></div>
+</form>
+{% load static %}<script src="{% static 'infra/device_form.js' %}" defer></script>
+{% endblock %}

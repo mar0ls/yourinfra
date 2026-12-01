@@ -1,0 +1,53 @@
+<div class="page-head"><div><h1>Infrastructure assistant</h1>
+<p class="subtitle">Find equipment, check service availability or prepare an inventory change.</p></div></div>
+<div class="assistant-layout">
+  <div class="assistant-main">
+    {% if thread %}
+    <section class="panel assistant-thread" aria-label="Conversation history">
+      <div class="assistant-thread-head"><h2>History</h2>
+        <form method="post">{% csrf_token %}{% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}<input type="hidden" name="clear_history" value="1"><button class="button ghost">Clear</button></form>
+      </div>
+      <ol class="assistant-thread-list">
+        {% for turn in thread %}<li><time datetime="{{ turn.timestamp }}">{{ turn.display_time }}</time><strong>{{ turn.question }}</strong><span>{{ turn.summary }}</span></li>{% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+    {% if diagnostic_device %}{% include 'infra/diagnostic.html' %}{% endif %}
+    <section class="panel assistant-composer">
+      <form method="post" id="assistant-form">{% csrf_token %}
+        {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
+        <label for="question">Question or command</label>
+        <textarea id="question" name="question" rows="3" required maxlength="500" placeholder="e.g. search ABC1234" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
+        <p id="question-help" class="muted">Do not enter passwords, keys or tokens.</p>
+        {% if diagnostic_available %}
+        <div class="assistant-mode">
+          <label><input type="checkbox" name="mode" value="diagnostic" aria-describedby="diagnostic-help"{% if diagnostic_selected %} checked{% endif %}> Local diagnostics</label>
+          <p id="diagnostic-help" class="muted">Checks the state and history of one device. Give its identifier and a time window. Read-only.</p>
+        </div>
+        {% endif %}
+        <button class="button primary">Ask</button>
+      </form>
+      {% if error %}<p class="alert alert-danger" id="form-error" role="alert">{{ error }}</p>{% endif %}
+    </section>
+    {% if searched %}<section class="panel"><h2>Matching devices</h2><ul class="rows stacked">
+    {% for device in results %}<li><a href="{% url 'device' device.pk %}">{{ device.name }}</a> <code>{{ device.asset_id }}</code>
+    <span>{{ device.position }}</span>
+    {% if device.serial %}<span>Serial number: <code>{{ device.serial }}</code></span>{% endif %}
+    {% if device.service_tag %}<span>Service Tag: <code>{{ device.service_tag }}</code></span>{% endif %}
+    {% for address in device.addresses.all %}<span>{% if address.ip %}IP: <code>{{ address.ip }}</code>{% endif %}{% if address.mac %}{% if address.ip %} · {% endif %}MAC: <code>{{ address.mac }}</code>{% endif %} · {{ address.role }}</span>{% endfor %}
+    </li>{% empty %}<li>No matching devices.</li>{% endfor %}</ul></section>{% endif %}
+    {% if show_lookup_services %}<section class="panel"><h2>Service status of the matching equipment</h2>{% include 'infra/services.html' %}</section>{% endif %}
+    {% if show_status %}<section class="panel"><h2>Service status from the inventory</h2>{% include 'infra/services.html' %}</section>{% endif %}
+    {% if approval %}<section class="panel"><h2>Proposed move</h2><p>From: {{ before }}<br>To: {{ after }}</p><form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ approval }}"><button class="button primary">Approve move</button></form></section>{% endif %}
+  </div>
+  <aside class="assistant-examples" aria-labelledby="examples-title">
+    <h2 id="examples-title">Get started</h2>
+    {% if perms.infra.view_service %}<button class="button" name="example" value="status" form="assistant-form" formnovalidate>Show service status <code>status</code></button>{% endif %}
+    <button class="button" name="example" value="lookup" form="assistant-form" formnovalidate>Search example <code>search ABC1234</code></button>
+    {% if diagnostic_available %}
+    <p class="muted">With diagnostics enabled, try: “What happened on LAB-01 over the last hour?”. Replace LAB-01 with your own asset ID.</p>
+    {% endif %}
+    {% if perms.infra.change_device and perms.infra.view_rack %}<p class="muted">The command <code>move LAB-01 #1 U7</code> shows a proposal for you to approve.</p>{% endif %}
+    {% if perms.infra.view_service %}<a href="{% url 'availability' %}">Open the availability panel</a>{% endif %}
+  </aside>
+</div>

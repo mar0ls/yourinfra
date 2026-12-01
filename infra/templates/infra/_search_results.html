@@ -1,0 +1,15 @@
+{% if not query %}<p class="muted">Type to search.</p>
+{% elif not found %}<p class="search-empty">No matches for <strong>{{ query }}</strong>.</p>
+{% else %}
+{% if no_exact_ip and device_groups %}<p class="search-empty">No device has exactly <code>{{ query }}</code>.</p>{% endif %}
+{% for group in device_groups %}<h2>{{ group.title }}</h2><ul class="search-results">
+{% for device, reason in group.rows %}<li class="result-row"><a class="result" href="{% url 'device' device.pk %}"{% if perms.infra.change_device %} data-edit="{% url 'device_edit' device.pk %}"{% endif %}><strong>{{ device.name }}</strong> <code>{{ device.asset_id }}</code><span>{{ reason }} · {{ device.position }}</span></a>{% if perms.infra.change_device %}<a class="result-edit" href="{% url 'device_edit' device.pk %}" aria-label="Edit {{ device.name }}">Edit</a>{% endif %}</li>{% endfor %}
+{% if group.more_url %}<li><a href="{{ group.more_url }}">Show all matching devices</a></li>{% endif %}
+</ul>{% endfor %}
+{% if subnets %}<h2>Networks</h2><ul class="search-results">
+{% for subnet in subnets %}<li><a href="{% url 'subnets' %}?subnet={{ subnet.pk }}#subnet-{{ subnet.pk }}"><strong><code>{{ subnet.cidr }}</code></strong><span>{{ subnet.name|default:'Unnamed network' }}{% if subnet.vlan_id %} · VLAN {{ subnet.vlan_id }}{% endif %}</span></a></li>{% endfor %}
+</ul>{% endif %}
+{% if racks %}<h2>Racks</h2><ul class="search-results">
+{% for rack in racks %}<li>{% if perms.infra.view_device %}<a href="{% url 'rack' rack.pk %}"><strong>{{ rack }}</strong><span>{{ rack.units }}U · #{{ rack.pk }}</span></a>{% else %}<strong>{{ rack }}</strong>{% endif %}</li>{% endfor %}
+</ul>{% endif %}
+{% endif %}

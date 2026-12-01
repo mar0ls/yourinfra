@@ -1,0 +1,25 @@
+{% extends 'infra/base.html' %}
+{% block title %}Ports and links · {{ device.name }}{% endblock %}
+{% block body %}
+{% include 'infra/_device_header.html' %}
+<section class="panel" aria-labelledby="connections-title">
+  <div class="panel-head"><h2 id="connections-title">Cabling</h2><span class="muted">Direct neighbours in the inventory: <strong>{{ neighbor_count }}</strong></span>{% if perms.infra.add_networkport %}<a class="button" href="{% url 'port_add' device.pk %}">{% include 'infra/_icon.html' with name='plus' %}Add port</a>{% endif %}</div>
+  <ul class="rows">
+    {% for port, remote in connections %}
+    <li class="connection-row">
+      <div>Port: <strong><code>{{ port.name }}</code></strong>{% if port.vlan %} <span class="tag">VLAN {{ port.vlan_id }}{% if port.vlan.name %} · {{ port.vlan.name }}{% endif %}</span>{% endif %}</div>
+      <div>{% if remote %}Connected to <a href="{% url 'device' remote.device_id %}">{{ remote.device.name }}</a> · <code>{{ remote.name }}</code>
+      {% else %}<span class="muted">No link in the inventory</span>{% endif %}</div>
+      <div class="row-actions">{% if perms.infra.change_networkport or perms.infra.add_networklink or perms.infra.delete_networklink %}<a class="button ghost" href="{% url 'port_edit' device.pk port.pk %}" aria-label="Edit port {{ port.name }}">{% include 'infra/_icon.html' with name='edit' %}Edit</a>{% endif %}{% if perms.infra.delete_networkport %}<a class="button ghost" href="{% url 'port_delete' device.pk port.pk %}" aria-label="Remove port {{ port.name }}">{% include 'infra/_icon.html' with name='trash' %}Remove</a>{% endif %}</div>
+    </li>
+    {% empty %}<li class="muted">No ports have been added for this device.</li>{% endfor %}
+  </ul>
+</section>
+{% if show_services %}
+<section class="panel" aria-labelledby="neighbor-services-title">
+  <div class="panel-head"><h2 id="neighbor-services-title">Services on direct neighbours</h2></div>
+  <p class="muted">Check these services before unplugging. A recorded cable does not show where traffic flows or whether a backup link exists.</p>
+  {% include 'infra/services.html' %}
+</section>
+{% endif %}
+{% endblock %}

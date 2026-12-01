@@ -1,0 +1,308 @@
+import re
+from ipaddress import ip_address, ip_network
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.utils import timezone
+
+from .rules import health_state, intersects
+
+
+class Rack(models.Model):
+    name = models.CharField(max_length=80)
+    location = models.CharField(max_length=160)
+    units = models.PositiveSmallIntegerField(default=42)
+
+    class Meta:
+        ordering = ['location', 'name']
+        verbose_name = 'rack'
+        verbose_name_plural = 'racks'
+        constraints = [models.UniqueConstraint(fields=['name', 'location'], name='unique_rack_location'),
+                       models.CheckConstraint(condition=models.Q(units__gte=1), name='rack_positive_units')]
+
+    def __str__(self):
+        return f'{self.location} / {self.name}'
+
+
+class Device(models.Model):
+    asset_id = models.CharField('Asset ID', max_length=80, unique=True)
+    name = models.CharField('Name', max_length=120)
+    vendor = models.CharField('Vendor', max_length=80, blank=True)
+    model = models.CharField(max_length=80, blank=True)
+    serial = models.CharField(max_length=100, blank=True)
+    service_tag = models.CharField(max_length=80, blank=True)
+    location = models.CharField('Location outside a rack', max_length=160, blank=True)
+    rack = models.ForeignKey(Rack, blank=True, null=True, on_delete=models.PROTECT)
+    start_u = models.PositiveSmallIntegerField(blank=True, null=True)
+    height_u = models.PositiveSmallIntegerField(default=1)
+    face = models.CharField(max_length=5, choices=[('front', 'Front'), ('rear', 'Rear'), ('both', 'Both')], default='both')
+    notes = models.TextField(blank=True)
+    management_url = models.URLField('Management address (iDRAC/iLO/IPMI)', max_length=200, blank=True)
+    warranty_until = models.DateField('Warranty until', null=True, blank=True)
+    revision = models.PositiveIntegerField(default=0, editable=False)
+
+    class Meta:
+        ordering = ['name', 'pk']
+        verbose_name = 'device'
+        verbose_name_plural = 'devices'
+
+    def __str__(self):
+        return f'{self.name} [{self.asset_id}]'
+
+    @property
+    def position(self):
+        if not self.rack_id:
+            return self.location or 'To be confirmed'
+        return f'{self.rack} · U{self.start_u} · {self.height_u}U · {self.get_face_display()}'
+
+    @property
+    def warranty_expired(self):
+        return bool(self.warranty_until and self.warranty_until < timezone.now().date())
+
+    def clean(self):
+        if self.height_u is None or self.height_u < 1:
+            raise ValidationError({'height_u': 'Height must be at least 1U.'})
+        if not self.rack_id:
+            if self.start_u is not None:
+                raise ValidationError({'start_u': 'Select a rack or clear the U number.'})
+            return
+        if self.start_u is None or self.start_u < 1 or self.start_u + self.height_u - 1 > self.rack.units:
+            raise ValidationError({'start_u': 'The position is outside the rack.'})
+        peers = Device.objects.filter(rack_id=self.rack_id).exclude(pk=self.pk)
+        for peer in peers:
+            if intersects(self.start_u, self.height_u, self.face, peer.start_u, peer.height_u, peer.face):
+                raise ValidationError({'start_u': f'Collides with {peer}.'})
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            current = Device.objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+            if current and current.revision != self.revision:
+                raise ValidationError('The device has changed since it was last read.')
+            if self.rack_id:
+                self.rack = Rack.objects.select_for_update().get(pk=self.rack_id)
+            self.full_clean()
+            self.revision += 1
+            super().save(*args, **kwargs)
+
+
+class Address(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name='addresses')
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    role = models.CharField(max_length=40, default='management')
+    mac = models.CharField('MAC address', max_length=17, blank=True)
+
+    class Meta:
+        verbose_name = 'address'
+        verbose_name_plural = 'addresses'
+        constraints = [models.UniqueConstraint(fields=['device', 'ip'], name='unique_device_address')]
+
+    def clean(self):
+        if not self.ip and not self.mac:
+            raise ValidationError('Provide at least an IP address or a MAC address.')
+        if self.mac:
+            normalized = self.mac.strip().lower().replace('-', ':')
+            if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', normalized):
+                raise ValidationError({'mac': 'A MAC address must look like aa:bb:cc:dd:ee:ff.'})
+            self.mac = normalized
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.ip or self.mac or f'Address #{self.pk}'
+
+
+class NetworkPort(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name='network_ports', verbose_name='Device')
+    name = models.CharField('Port name', max_length=80)
+    vlan = models.ForeignKey('Vlan', null=True, blank=True, on_delete=models.PROTECT,
+                             related_name='ports', verbose_name='Access VLAN')
+
+    class Meta:
+        ordering = ['name', 'pk']
+        constraints = [models.UniqueConstraint(fields=['device', 'name'], name='unique_network_port')]
+        verbose_name = 'network port'
+        verbose_name_plural = 'network ports'
+
+    def __str__(self):
+        return f'{self.device} / {self.name}'
+
+
+class NetworkLink(models.Model):
+    port_a = models.OneToOneField(NetworkPort, related_name='link_a', on_delete=models.PROTECT, verbose_name='Port A')
+    port_b = models.OneToOneField(NetworkPort, related_name='link_b', on_delete=models.PROTECT, verbose_name='Port B')
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=~models.Q(port_a=models.F('port_b')), name='different_network_link_ports')]
+        verbose_name = 'network link'
+        verbose_name_plural = 'network links'
+
+    def __str__(self):
+        return f'{self.port_a} ↔ {self.port_b}'
+
+    def clean(self):
+        if not self.port_a_id or not self.port_b_id:
+            return
+        if self.port_a_id == self.port_b_id:
+            raise ValidationError('Select two different ports.')
+        ends = (self.port_a_id, self.port_b_id)
+        occupied = NetworkLink.objects.exclude(pk=self.pk).filter(
+            models.Q(port_a_id__in=ends) | models.Q(port_b_id__in=ends),
+        )
+        if occupied.exists():
+            raise ValidationError('The port already has a recorded link.')
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            # Serialize link writers that share a port, even when it is on opposite sides.
+            list(NetworkPort.objects.select_for_update().filter(pk__in=(self.port_a_id, self.port_b_id)).order_by('pk'))
+            self.full_clean()
+            super().save(*args, **kwargs)
+
+
+class Vlan(models.Model):
+    id = models.PositiveSmallIntegerField('VLAN number', primary_key=True)
+    name = models.CharField('Name', max_length=80, blank=True)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'VLAN'
+        verbose_name_plural = 'VLANs'
+
+    def clean(self):
+        if self.id is not None and not 1 <= self.id <= 4094:
+            raise ValidationError({'id': 'The VLAN number must be between 1 and 4094.'})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'VLAN {self.id} ({self.name})' if self.name else f'VLAN {self.id}'
+
+
+class Subnet(models.Model):
+    cidr = models.CharField('Network (CIDR)', max_length=43, unique=True)
+    vlan = models.ForeignKey(Vlan, null=True, blank=True, on_delete=models.PROTECT, related_name='subnets')
+    name = models.CharField('Name', max_length=80, blank=True)
+
+    class Meta:
+        ordering = ['cidr']
+        verbose_name = 'IP network'
+        verbose_name_plural = 'IP networks'
+
+    def clean(self):
+        try:
+            network = ip_network(self.cidr, strict=True)
+        except ValueError as exc:
+            raise ValidationError({'cidr': f'Invalid CIDR network: {exc}'}) from exc
+        self.cidr = str(network)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.cidr} (VLAN {self.vlan_id})' if self.vlan_id else self.cidr
+
+    @property
+    def network(self):
+        return ip_network(self.cidr)
+
+    def occupies(self, ip):
+        return ip_address(ip) in self.network
+
+    def occupied_addresses(self, addresses):
+        network = self.network
+        return sorted((address for address in addresses if address.ip and ip_address(address.ip) in network),
+                      key=lambda address: ip_address(address.ip))
+
+
+class Service(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name='services')
+    name = models.CharField(max_length=100)
+    uptime_id = models.PositiveBigIntegerField(unique=True, verbose_name='uptime-mini monitor ID')
+    interval = models.PositiveIntegerField(default=30, verbose_name='Check interval (s)')
+    phase = models.CharField(max_length=16, default='unknown', editable=False)
+    last_seen = models.DateTimeField(null=True, editable=False)
+    latency_ms = models.FloatField(null=True, editable=False)
+
+    class Meta:
+        verbose_name = 'service'
+        verbose_name_plural = 'services'
+
+    @property
+    def state(self):
+        if self.phase in ('paused', 'missing'):
+            return self.phase
+        freshness = health_state(self.phase != 'down', self.last_seen, timezone.now(), max(self.interval, 1))
+        return self.phase if freshness in ('up', 'down') else freshness
+
+    def __str__(self):
+        return self.name
+
+
+class Observation(models.Model):
+    service = models.ForeignKey(Service, on_delete=models.CASCADE, related_name='observations')
+    timestamp = models.DateTimeField()
+    up = models.BooleanField()
+    latency_ms = models.FloatField()
+
+    class Meta:
+        ordering = ['-timestamp']
+        constraints = [models.UniqueConstraint(fields=['service', 'timestamp'], name='unique_service_sample')]
+
+
+class MonitorSync(models.Model):
+    timestamp = models.DateTimeField(auto_now=True)
+    ok = models.BooleanField()
+
+
+class Change(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name='changes')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    timestamp = models.DateTimeField(auto_now_add=True)
+    before = models.CharField(max_length=350)
+    after = models.CharField(max_length=350)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def save(self, *args, **kwargs):
+        # Summaries are assembled from several fields and can outgrow the column.
+        # SQLite would store them anyway; PostgreSQL would reject the insert.
+        for name in ('before', 'after'):
+            value, limit = getattr(self, name), self._meta.get_field(name).max_length
+            if len(value) > limit:
+                setattr(self, name, value[:limit - 1] + '…')
+        super().save(*args, **kwargs)
+
+
+class ApiToken(models.Model):
+    """A bearer credential for /api/v1/, scoped to whatever Django permissions
+    its owning user already holds — never a separate, broader access level."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='api_tokens')
+    name = models.CharField('Name', max_length=80)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    created = models.DateTimeField(auto_now_add=True)
+    last_used = models.DateTimeField('Last used', null=True, blank=True, editable=False)
+
+    class Meta:
+        ordering = ['-created']
+        verbose_name = 'API token'
+        verbose_name_plural = 'API tokens'
+
+    def __str__(self):
+        return f'{self.name} ({self.user})'
+
+    @staticmethod
+    def issue(user, name):
+        """Create a token row and return the ONE-TIME raw value; only its
+        SHA-256 hash is ever persisted, matching how passwords are handled."""
+        import hashlib
+        import secrets
+        raw = f'yik_{secrets.token_urlsafe(32)}'
+        ApiToken.objects.create(user=user, name=name, key_hash=hashlib.sha256(raw.encode()).hexdigest())
+        return raw

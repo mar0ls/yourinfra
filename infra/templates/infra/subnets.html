@@ -1,0 +1,40 @@
+{% extends 'infra/base.html' %}
+{% block title %}Networks · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>Networks and VLANs</h1><p class="subtitle">Free and used counts cover the whole CIDR range, including network and broadcast addresses.</p></div>
+  <div class="actions">{% if perms.infra.add_vlan and perms.infra.view_vlan %}<a class="button" href="{% url 'vlan_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add VLAN</a>{% endif %}{% if perms.infra.add_subnet %}<a class="button primary" href="{% url 'subnet_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add network</a>{% endif %}</div>
+</div>
+{% for row in rows %}
+<section class="panel subnet">
+<details id="subnet-{{ row.subnet.pk }}"{% if selected == row.subnet.pk|stringformat:"d" %} open{% endif %}>
+<summary>
+  <span class="subnet-name"><code>{{ row.subnet.cidr }}</code>{% if row.subnet.name %}<strong>{{ row.subnet.name }}</strong>{% endif %}{% if row.subnet.vlan %}<span class="tag">VLAN {{ row.subnet.vlan_id }}{% if row.subnet.vlan.name %} · {{ row.subnet.vlan.name }}{% endif %}</span>{% endif %}</span>
+  <meter min="0" max="100" value="{{ row.percent|stringformat:'s' }}" aria-label="Share of addresses used">{{ row.percent }}%</meter>
+  <span class="subnet-counts"><span>Used: {{ row.used }}</span> <span>Free: {{ row.free }} / {{ row.total }}</span></span>
+</summary>
+{% if not row.listed and row.used %}<p><a class="button" href="?subnet={{ row.subnet.pk }}#subnet-{{ row.subnet.pk }}">Show {{ row.used }} address{{ row.used|pluralize:'es' }}</a></p>
+{% elif row.addresses %}<table class="data cards">
+<thead><tr><th scope="col">IP address</th><th scope="col">Device</th><th scope="col">Role</th></tr></thead>
+<tbody>{% for address in row.addresses %}<tr><td class="primary-cell"><div><code>{{ address.ip }}</code>{% if address.ip in duplicate_ips %} <span class="tag tag-warning">Duplicate</span>{% endif %}</div></td><td data-label="Device">{% if perms.infra.view_device %}<a href="{% url 'device' address.device_id %}">{{ address.device.name }}</a>{% else %}{{ address.device.name }}{% endif %}</td><td data-label="Role"><span class="tag">{{ address.role }}</span></td></tr>{% endfor %}</tbody>
+</table>{% if row.hidden_count %}<p class="muted">{{ row.hidden_count }} more not shown. Search for an address with Ctrl K.</p>{% endif %}{% else %}<p class="muted">No addresses in use in this network.</p>{% endif %}
+</details>
+<div class="subnet-foot">
+  <span>{% if row.first_free %}First free in the inventory: <code>{{ row.first_free }}</code>{% include 'infra/_copy.html' with value=row.first_free %}{% else %}No unrecorded address left.{% endif %}</span>
+  <div class="row-actions">
+    {% if row.first_free and perms.infra.add_device and perms.infra.add_address %}<a class="button ghost" href="{% url 'device_add' %}?ip={{ row.first_free|urlencode }}">{% include 'infra/_icon.html' with name='plus' %}Add device with it</a>{% endif %}
+    {% if perms.infra.change_subnet %}<a class="button ghost" href="{% url 'subnet_edit' row.subnet.pk %}" aria-label="Edit network {{ row.subnet.cidr }}">{% include 'infra/_icon.html' with name='edit' %}Edit</a>{% endif %}
+    {% if perms.infra.delete_subnet %}<a class="button ghost" href="{% url 'subnet_delete' row.subnet.pk %}" aria-label="Remove network {{ row.subnet.cidr }}">{% include 'infra/_icon.html' with name='trash' %}Remove</a>{% endif %}
+  </div>
+</div>
+</section>
+{% empty %}<section class="panel empty"><p>No networks yet. A network shows which addresses are used and which is free next.</p>{% if perms.infra.add_subnet %}<a class="button primary" href="{% url 'subnet_add' %}">Add your first network</a>{% endif %}</section>{% endfor %}
+{% if rows %}<p class="muted">“Free” means not recorded here. Check DHCP ranges and gateways before using an address.</p>{% endif %}
+{% if perms.infra.view_vlan %}
+<section class="panel" aria-labelledby="vlans-title">
+  <div class="panel-head"><h2 id="vlans-title">VLANs</h2></div>
+  <ul class="rows">{% for vlan in vlans %}<li><div><strong>VLAN {{ vlan.pk }}</strong>{% if vlan.name %} · {{ vlan.name }}{% endif %}<span>{{ vlan.network_count }} network{{ vlan.network_count|pluralize }} · {{ vlan.port_count }} port{{ vlan.port_count|pluralize }}</span></div>
+    <div class="row-actions">{% if perms.infra.add_subnet %}<a class="button ghost" href="{% url 'subnet_add' %}?vlan={{ vlan.pk }}" aria-label="Add a network to VLAN {{ vlan.pk }}">{% include 'infra/_icon.html' with name='plus' %}Network</a>{% endif %}{% if perms.infra.change_vlan %}<a class="button ghost" href="{% url 'vlan_edit' vlan.pk %}" aria-label="Edit VLAN {{ vlan.pk }}">{% include 'infra/_icon.html' with name='edit' %}Edit</a>{% endif %}{% if perms.infra.delete_vlan %}<a class="button ghost" href="{% url 'vlan_delete' vlan.pk %}" aria-label="Remove VLAN {{ vlan.pk }}">{% include 'infra/_icon.html' with name='trash' %}Remove</a>{% endif %}</div></li>
+  {% empty %}<li class="muted">No VLANs yet.</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

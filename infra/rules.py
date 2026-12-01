@@ -1,0 +1,20 @@
+from datetime import timedelta
+
+
+def intersects(start, height, face, other_start, other_height, other_face):
+    return (face == other_face or 'both' in (face, other_face)) and (
+        start < other_start + other_height and other_start < start + height
+    )
+
+
+def health_state(up, observed_at, now, interval):
+    if observed_at is None or up is None:
+        return 'unknown'
+    if now - observed_at > timedelta(seconds=3 * interval):
+        return 'stale'
+    return 'up' if up else 'down'
+
+
+# Most urgent first; used to order services and to summarise a device by its worst one.
+STATE_PRIORITY = {'down': 0, 'pending': 1, 'recovering': 2, 'stale': 3,
+                  'missing': 4, 'unknown': 5, 'paused': 6, 'up': 7}

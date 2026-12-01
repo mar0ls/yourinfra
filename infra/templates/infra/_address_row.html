@@ -1,0 +1,9 @@
+<fieldset class="address-row">
+  <legend class="visually-hidden">Address</legend>
+  {% for hidden in row.hidden_fields %}{{ hidden }}{% endfor %}
+  {% include 'infra/_field.html' with field=row.ip %}
+  {% include 'infra/_field.html' with field=row.mac %}
+  {% include 'infra/_field.html' with field=row.role %}
+  {% if can_delete_addresses and row.instance.pk %}<label class="check">{{ row.DELETE }} Remove</label>{% endif %}
+  {% for error in row.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+</fieldset>

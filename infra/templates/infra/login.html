@@ -1,0 +1,20 @@
+{% extends 'infra/base.html' %}
+{% block title %}Sign in · YourInfra{% endblock %}
+{% block body %}
+<div class="login-screen">
+<section class="panel login-card">
+  <div class="login-brand">{% include 'infra/_logo.html' %}<h1>YourInfra</h1></div>
+  <p class="muted">IT infrastructure inventory — sign in to see racks, devices and service status.</p>
+  {% if throttle_error %}
+  <p class="error" role="alert">{{ throttle_error }}</p>
+  {% else %}
+  <form method="post" action="{% url 'login' %}">
+    {% csrf_token %}
+    {{ form.as_p }}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <button class="button primary">Sign in</button>
+  </form>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

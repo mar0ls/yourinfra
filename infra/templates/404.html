@@ -1,0 +1,9 @@
+{% extends 'infra/base.html' %}
+{% block title %}Not found · YourInfra{% endblock %}
+{% block body %}
+<section class="panel message-page">
+  <h1>404 — not found</h1>
+  <p class="error" role="alert">This page does not exist. Check the address or go back to the overview.</p>
+  <p><a href="{% url 'dashboard' %}">Back to the infrastructure overview</a></p>
+</section>
+{% endblock %}

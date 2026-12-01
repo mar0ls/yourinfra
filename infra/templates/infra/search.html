@@ -1,0 +1,8 @@
+{% extends 'infra/base.html' %}
+{% block title %}Search · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><h1>Search</h1></div>
+<form method="get" class="panel" role="search"><label for="search-page-q">Device name, asset ID, serial, Service Tag, IP, MAC, network or rack</label>
+<div class="input-row"><input type="search" id="search-page-q" name="q" value="{{ query }}" maxlength="120"><button class="button primary">Search</button></div></form>
+{% if query %}<section class="panel search-page-results">{% include 'infra/_search_results.html' %}</section>{% endif %}
+{% endblock %}

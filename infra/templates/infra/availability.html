@@ -1,0 +1,25 @@
+{% extends 'infra/base.html' %}
+{% load infra_extras %}
+{% block title %}Availability · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>Infrastructure availability</h1><p class="subtitle">Latest state of every monitored service, failures first.</p></div></div>
+{% if state_counts %}<nav class="chips" aria-label="Filter by state">
+  <a class="chip" href="?location={{ location|urlencode }}&amp;device={{ device_query|urlencode }}"{% if not state %} aria-current="true"{% endif %}>All states</a>
+  {% for name, count, query in state_counts %}<a class="chip" href="?{{ query }}"{% if state == name %} aria-current="true"{% endif %}><span class="dot state-{{ name }}"></span>{{ name|state_label }} <strong>{{ count }}</strong></a>{% endfor %}
+</nav>{% endif %}
+<form class="panel filters" method="get">
+  <div class="filter-grid">
+    <div><label for="location">Location</label><input id="location" name="location" value="{{ location }}" maxlength="160"></div>
+    <div><label for="device">Device (name, identifier or IP)</label><input id="device" name="device" value="{{ device_query }}" maxlength="120"></div>
+    <div><label for="state">State</label>
+    <select id="state" name="state">
+      <option value="">All</option>
+      {% for option in states %}<option value="{{ option }}"{% if state == option %} selected{% endif %}>{{ option|state_label }}</option>{% endfor %}
+    </select></div>
+  </div>
+  <div class="actions"><button class="button primary">Filter</button><a href="{% url 'availability' %}">Clear filters</a></div>
+</form>
+{% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% else %}
+<section class="panel flush"><h2 class="table-title">Service status</h2>{% include 'infra/services.html' %}</section>
+{% endif %}
+{% endblock %}

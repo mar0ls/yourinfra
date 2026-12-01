@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    # Published image once you push it to Docker Hub:
+    # image: yourname/yourinfra:latest
+    ports:
+      - "8000:8000"
+    environment:
+      YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY (e.g. in a .env file)}
+      YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
+      # Uncomment to point at a monitor running elsewhere on this network:
+      # YOURINFRA_UPTIME_URL: http://uptime-mini:8080
+      # YOURINFRA_UPTIME_TOKEN: ""
+      # Uncomment to enable the AI assistant against a local Ollama reachable from the container:
+      # YOURINFRA_AI: ollama
+      # YOURINFRA_MODEL: qwen3.5:4b
+      # YOURINFRA_AI_URL: http://host.docker.internal:11434
+    volumes:
+      - yourinfra-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # Uncomment for PostgreSQL instead of the default SQLite file in the volume above.
+  # db:
+  #   image: postgres:16-alpine
+  #   environment:
+  #     POSTGRES_DB: yourinfra
+  #     POSTGRES_USER: yourinfra
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  #   volumes:
+  #     - yourinfra-postgres:/var/lib/postgresql/data
+
+volumes:
+  yourinfra-data:
+  # yourinfra-postgres:

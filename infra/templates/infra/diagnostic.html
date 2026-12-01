@@ -1,0 +1,29 @@
+<section class="panel diagnostic-result" aria-labelledby="diagnostic-title">
+  {% load infra_extras %}
+  <h2 id="diagnostic-title">Diagnostics: <a href="{% url 'device' diagnostic_device.pk %}">{{ diagnostic_device.name }}</a></h2>
+  <p><code>{{ diagnostic_device.asset_id }}</code> · {{ diagnostic_device.position }}</p>
+  <p class="muted">History window: {{ history_hours }} h · <time datetime="{{ history_since|date:'c' }}">{{ history_since|date:'Y-m-d H:i T' }}</time> – <time datetime="{{ history_until|date:'c' }}">{{ history_until|date:'Y-m-d H:i T' }}</time></p>
+  {% include 'infra/sync_note.html' %}
+  <ul class="rows stacked">
+    {% for row in diagnostic_rows %}
+    <li>
+      <strong>{{ row.obj.name }}</strong> · <span class="badge state-{{ row.state }}">{{ row.state|state_label }}</span>
+      <span>{% if row.obj.last_seen %}Last measurement: <time datetime="{{ row.obj.last_seen|date:'c' }}">{{ row.obj.last_seen|date:'Y-m-d H:i:s T' }}</time>{% else %}No recent measurement{% endif %}{% if row.obj.latency_ms is not None %} · {{ row.obj.latency_ms|floatformat:1 }} ms{% endif %}</span>
+      {% if row.summary %}
+      <span>Measurements: {{ row.summary.count }}, failed: {{ row.summary.failures }}</span>
+      {% if row.summary.last_failure %}<span>Last failure in this window: <time datetime="{{ row.summary.last_failure|date:'c' }}">{{ row.summary.last_failure|date:'Y-m-d H:i:s T' }}</time></span>{% endif %}
+      {% else %}<span>No stored measurements in this window.</span>{% endif %}
+    </li>
+    {% empty %}<li>No monitors are linked to this device.</li>{% endfor %}
+  </ul>
+  {% if history_limited %}<p class="muted">Showing up to 20 services, ordered by state priority.</p>{% endif %}
+  <form method="post" class="diagnostic-followup">{% csrf_token %}
+    {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
+    <input type="hidden" name="followup" value="{{ diagnostic_followup }}">
+    <label for="followup-question">Another time window for {{ diagnostic_device.asset_id }}</label>
+    <div>
+      <input id="followup-question" name="question" required maxlength="500" placeholder="e.g. And over the last day?">
+      <button class="button primary">Ask about this window</button>
+    </div>
+  </form>
+</section>

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - env:
+          YOURINFRA_DEBUG: "1"
+        run: |
+          python manage.py test -v 2
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: yourinfra
+          POSTGRES_USER: yourinfra
+          POSTGRES_PASSWORD: ci-only-not-a-real-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yourinfra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - env:
+          YOURINFRA_DEBUG: "1"
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_DB: yourinfra
+          POSTGRES_USER: yourinfra
+          POSTGRES_PASSWORD: ci-only-not-a-real-secret
+        run: |
+          python manage.py migrate
+          python manage.py test -v 2
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t yourinfra:ci .
+      - name: Run the real image and smoke-test it over HTTP
+        run: |
+          docker run -d --name yourinfra-ci -p 18000:8000 \
+            -e YOURINFRA_SECRET_KEY="$(python3 -c 'import secrets;print(secrets.token_urlsafe(50))')" \
+            yourinfra:ci
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/healthz/ || true)
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/healthz/)
+          test "$status" = "200" || { echo "healthz returned $status"; docker logs yourinfra-ci; exit 1; }
+          docker rm -f yourinfra-ci

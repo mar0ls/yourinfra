@@ -1,0 +1,19 @@
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'device_list' %}">Devices</a><span aria-hidden="true">/</span><span>{{ device.name }}</span></nav>
+<div class="page-head">
+  <div>
+    <h1>{{ device.name }}</h1>
+    <p class="meta"><code class="id-chip">{{ device.asset_id }}</code>{% if device_state %}{% include 'infra/_state.html' with state=device_state %}{% endif %}<span>{{ device.position }}</span></p>
+  </div>
+  <div class="actions">
+    {% if device.rack_id and perms.infra.view_rack %}<a class="button" href="{% url 'rack' device.rack_id %}">{% include 'infra/_icon.html' with name='rack' %}Rack view</a>{% endif %}
+    {% if perms.infra.change_device %}<a class="button primary" href="{% url 'device_edit' device.pk %}">{% include 'infra/_icon.html' with name='edit' %}Edit device</a>{% endif %}
+  </div>
+</div>
+{% with current=request.resolver_match.url_name %}
+<nav class="tabs" aria-label="Device sections">
+  <a href="{% url 'device' device.pk %}"{% if current == 'device' %} aria-current="page"{% endif %}>Overview</a>
+  {% if perms.infra.view_networkport and perms.infra.view_networklink %}<a href="{% url 'device_connections' device.pk %}"{% if current == 'device_connections' %} aria-current="page"{% endif %}>Ports and links</a>{% endif %}
+  <a href="{% url 'device_timeline' device.pk %}"{% if current == 'device_timeline' %} aria-current="page"{% endif %}>Timeline</a>
+  <a href="{% url 'device_card' device.pk %}"{% if current == 'device_card' %} aria-current="page"{% endif %}>Field card</a>
+</nav>
+{% endwith %}

@@ -1,0 +1,65 @@
+{% extends 'infra/base.html' %}
+{% block title %}{{ device.name }} · YourInfra{% endblock %}
+{% block body %}
+{% include 'infra/_device_header.html' %}
+<div class="columns">
+  <div class="stack">
+    <section class="panel" aria-labelledby="record">
+      <div class="panel-head"><h2 id="record">Inventory record</h2></div>
+      <dl class="properties">
+        <div><dt>Vendor</dt><dd>{{ device.vendor|default:'—' }}</dd></div>
+        <div><dt>Model</dt><dd>{{ device.model|default:'—' }}</dd></div>
+        <div><dt>Serial number</dt><dd>{% if device.serial %}<code>{{ device.serial }}</code>{% include 'infra/_copy.html' with value=device.serial %}{% else %}—{% endif %}</dd></div>
+        <div><dt>Service Tag</dt><dd>{% if device.service_tag %}<code>{{ device.service_tag }}</code>{% include 'infra/_copy.html' with value=device.service_tag %}{% else %}—{% endif %}</dd></div>
+        <div><dt>Warranty</dt><dd>{% if device.warranty_until %}{% if device.warranty_expired %}<span class="badge state-down">Warranty expired</span> <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% else %}Warranty until <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% endif %}{% else %}—{% endif %}</dd></div>
+        <div><dt>Management (iDRAC/iLO/IPMI)</dt><dd>{% if device.management_url %}<a class="external" href="{{ device.management_url }}" rel="noreferrer">Open console {% include 'infra/_icon.html' with name='external' %}</a>{% else %}—{% endif %}</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel flush" aria-labelledby="addresses-title">
+      <h2 id="addresses-title" class="table-title">IP addresses</h2>
+      {% if addresses %}
+      <table class="data cards">
+        <thead><tr><th scope="col">IP address</th><th scope="col">MAC address</th><th scope="col">Role</th>{% if perms.infra.view_subnet %}<th scope="col">Network</th>{% endif %}</tr></thead>
+        <tbody>{% for row in addresses %}<tr>
+          <td data-label="IP address"><div>{% if row.address.ip %}<code>{{ row.address.ip }}</code>{% include 'infra/_copy.html' with value=row.address.ip %}{% else %}<span class="muted">—</span>{% endif %}
+            {% for holder in row.also_on %}<span class="sub warning">Also on <a href="{% url 'device' holder.pk %}">{{ holder.name }}</a></span>{% endfor %}</div></td>
+          <td data-label="MAC address"><div>{% if row.address.mac %}<code>{{ row.address.mac }}</code>{% include 'infra/_copy.html' with value=row.address.mac %}{% else %}<span class="muted">—</span>{% endif %}</div></td>
+          <td data-label="Role"><span class="tag">{{ row.address.role }}</span></td>
+          {% if perms.infra.view_subnet %}<td data-label="Network"><div>{% if row.subnet %}<a href="{% url 'subnets' %}?subnet={{ row.subnet.pk }}#subnet-{{ row.subnet.pk }}">{{ row.subnet.name|default:row.subnet.cidr }}</a>{% if row.subnet.vlan_id %}<span class="sub">VLAN {{ row.subnet.vlan_id }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</div></td>{% endif %}
+        </tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<div class="empty"><p>No addresses.</p>{% if perms.infra.change_device and perms.infra.add_address %}<a class="button" href="{% url 'device_edit' device.pk %}">Add an address</a>{% endif %}</div>{% endif %}
+    </section>
+
+    {% if perms.infra.view_service %}
+    <section class="panel" aria-labelledby="services-title">
+      <div class="panel-head"><h2 id="services-title">Services</h2>{% if perms.infra.add_service %}<a class="button" href="{% url 'service_add' device.pk %}">{% include 'infra/_icon.html' with name='plus' %}Link monitor</a>{% endif %}</div>
+      {% include 'infra/sync_note.html' %}
+      {% for item in history %}
+      <article class="service">
+        <div class="service-head"><div><strong>{{ item.service.name }}</strong><span class="sub">{% if item.service.last_seen %}Measured <time datetime="{{ item.service.last_seen|date:'c' }}">{{ item.service.last_seen|date:'Y-m-d H:i:s T' }}</time>{% else %}No measurement yet{% endif %}{% if item.service.latency_ms is not None %} · {{ item.service.latency_ms|floatformat:1 }} ms{% endif %}</span></div>{% include 'infra/_state.html' with state=item.state %}</div>
+        {% if perms.infra.change_service or perms.infra.delete_service %}<div class="row-actions">{% if perms.infra.change_service %}<a class="button ghost" href="{% url 'service_edit' device.pk item.service.pk %}" aria-label="Edit service {{ item.service.name }}">{% include 'infra/_icon.html' with name='edit' %}Edit</a>{% endif %}{% if perms.infra.delete_service %}<a class="button ghost" href="{% url 'service_delete' device.pk item.service.pk %}" aria-label="Remove service {{ item.service.name }}">{% include 'infra/_icon.html' with name='trash' %}Remove</a>{% endif %}</div>{% endif %}
+        {% if item.strip %}
+        <div class="history-strip" role="img" aria-label="Last {{ item.strip|length }} measurements, {{ item.failures }} failed">{% for sample in item.strip %}<i class="{% if sample.up %}ok{% else %}fail{% endif %}" title="{{ sample.timestamp|date:'Y-m-d H:i:s T' }} · {% if sample.up %}OK{% else %}Failed{% endif %}"></i>{% endfor %}</div>
+        <p class="strip-note">Last {{ item.strip|length }} measurements · {{ item.failures }} failed</p>
+        <details><summary>Recent measurements</summary><ul class="samples">{% for sample in item.recent %}<li><time datetime="{{ sample.timestamp|date:'c' }}">{{ sample.timestamp|date:'Y-m-d H:i:s T' }}</time><span class="{% if not sample.up %}error{% endif %}">{% if sample.up %}OK{% else %}Failed{% endif %}</span><span>{{ sample.latency_ms|floatformat:1 }} ms</span></li>{% endfor %}</ul></details>
+        {% else %}<p class="muted">No measurements.</p>{% endif %}
+      </article>
+      {% empty %}<p class="muted">No monitors are linked to this device.</p>{% endfor %}
+    </section>
+    {% endif %}
+  </div>
+
+  <div class="stack">
+    <section class="panel" aria-labelledby="notes-title">
+      <div class="panel-head"><h2 id="notes-title">Notes</h2></div>
+      {% if device.notes %}<p class="preserve">{{ device.notes }}</p>{% else %}<p class="muted">No notes.</p>{% endif %}
+    </section>
+    <section class="panel" aria-labelledby="changes-title">
+      <div class="panel-head"><h2 id="changes-title">Inventory change history</h2><a href="{% url 'device_timeline' device.pk %}">Timeline</a></div>
+      <ul class="feed">{% for change in changes %}<li><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.actor|default:'automatic' }}</span></li>{% empty %}<li class="muted">No entries.</li>{% endfor %}</ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

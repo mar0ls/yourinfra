@@ -1,0 +1,63 @@
+{% extends 'infra/base.html' %}
+{% block title %}Overview · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>Infrastructure overview</h1><p class="subtitle">What needs attention, and where everything is.</p></div></div>
+
+{% if not device_count %}
+<section class="panel onboarding" aria-labelledby="start-title">
+  <h2 id="start-title">Set up your inventory</h2>
+  <p class="muted">The inventory is empty.</p>
+  <ol class="steps">
+    {% if perms.infra.view_rack and perms.infra.add_rack %}<li><div><strong>Create a rack</strong><span>Optional: skip it for equipment that sits on a shelf.</span></div>{% if rack_count %}<span class="badge state-up">Done</span>{% else %}<a class="button" href="{% url 'rack_add' %}">Add rack</a>{% endif %}</li>{% endif %}
+    {% if perms.infra.add_device %}<li><div><strong>Record a device</strong><span>Name, asset ID and addresses on one form.</span></div><a class="button primary" href="{% url 'device_add' %}">Add your first device</a></li>{% endif %}
+    {% if perms.infra.add_device and perms.infra.add_address %}<li><div><strong>Or bring a spreadsheet</strong><span>Preview a CSV file before anything is written.</span></div><a class="button" href="{% url 'import_csv' %}">Import CSV</a></li>{% endif %}
+  </ol>
+</section>
+{% endif %}
+
+<ul class="stats">
+  <li><a href="{% url 'device_list' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='device' %}Devices</span><strong>{{ device_count }}</strong><span class="stat-note">{% if expired_count %}<span class="warning">{{ expired_count }} out of warranty</span>{% else %}No expired warranties{% endif %}</span></a></li>
+  {% if perms.infra.view_service %}<li><a href="{% url 'availability' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='pulse' %}Services up</span><strong>{{ up_count }}<small> / {{ service_count }}</small></strong><span class="stat-note">{% if down_count %}<span class="error">{{ down_count }} down</span>{% elif attention_count %}<span class="warning">{{ attention_count }} to check</span>{% elif service_count %}All healthy{% else %}No monitors linked{% endif %}</span></a></li>{% endif %}
+  {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='rack' %}Racks</span><strong>{{ rack_count }}</strong><span class="stat-note">Elevations and free space</span></a></li>{% endif %}
+  {% if perms.infra.view_subnet %}<li><a href="{% url 'subnets' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='network' %}Networks</span><strong>{{ subnet_count }}</strong><span class="stat-note">{{ ip_count }} IP address{{ ip_count|pluralize:'es' }} recorded</span></a></li>{% endif %}
+</ul>
+
+<div class="columns">
+  <div class="stack">
+    {% if perms.infra.view_service %}
+    <section class="panel" aria-labelledby="health">
+      <div class="panel-head"><h2 id="health">Service status</h2><a href="{% url 'availability' %}">All services</a></div>
+      {% if attention %}
+      <ul class="rows">{% for row in attention %}<li><div><a class="row-title" href="{% url 'device' row.obj.device_id %}">{{ row.obj.device.name }}</a><span>{{ row.obj.name }}{% if row.obj.last_seen %} · measured <time datetime="{{ row.obj.last_seen|date:'c' }}">{{ row.obj.last_seen|date:'Y-m-d H:i T' }}</time>{% endif %}</span></div>{% include 'infra/_state.html' with state=row.state %}</li>{% endfor %}</ul>
+      {% if attention_count > attention|length %}<p class="muted">{{ attention_count }} services need a look; the most urgent are listed.</p>{% endif %}
+      {% elif service_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No service needs attention.</p>
+      {% else %}<p class="muted">No monitors are linked to devices yet.</p>{% endif %}
+      {% include 'infra/sync_note.html' %}
+    </section>
+    {% endif %}
+
+    <section class="panel" aria-labelledby="upkeep">
+      <div class="panel-head"><h2 id="upkeep">Upkeep</h2></div>
+      {% if duplicate_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ duplicate_count }} IP address{{ duplicate_count|pluralize:'es' }} recorded on more than one device. <a href="{% url 'device_list' %}?addresses=duplicate">Review duplicate IPs</a></span></p>{% endif %}
+      {% if expiring %}
+      <ul class="rows">{% for device in expiring %}<li><div><a class="row-title" href="{% url 'device' device.pk %}">{{ device.name }}</a><span>Warranty {% if device.warranty_until < today %}ended{% else %}ends{% endif %} <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time></span></div><span class="badge {% if device.warranty_until < today %}state-down{% else %}state-pending{% endif %}">{% if device.warranty_until < today %}Expired{% else %}Ending soon{% endif %}</span></li>{% endfor %}</ul>
+      <p class="links">{% if expired_count %}<a href="{% url 'device_list' %}?warranty=expired&amp;sort=warranty">All expired ({{ expired_count }})</a>{% endif %}{% if expiring_count %}<a href="{% url 'device_list' %}?warranty=soon&amp;sort=warranty">Ending within 90 days ({{ expiring_count }})</a>{% endif %}</p>
+      {% elif not duplicate_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No warranty or address issues.</p>{% endif %}
+    </section>
+  </div>
+
+  <div class="stack">
+    {% if perms.infra.view_rack %}
+    <section class="panel" aria-labelledby="racks-title">
+      <div class="panel-head"><h2 id="racks-title">Racks</h2>{% if perms.infra.add_rack %}<a href="{% url 'rack_add' %}">Add rack</a>{% endif %}</div>
+      <ul class="rows">{% for row in racks %}<li class="meter-row"><div><a class="row-title" href="{% url 'rack' row.rack.pk %}">{{ row.rack }}</a><span>{{ row.usage.used }} of {{ row.rack.units }}U used · {{ row.usage.devices }} device{{ row.usage.devices|pluralize }}</span></div><meter min="0" max="{{ row.rack.units }}" value="{{ row.usage.used }}" aria-label="Used units">{{ row.usage.percent }}%</meter></li>{% empty %}<li class="muted">No racks yet.</li>{% endfor %}</ul>
+      {% if rack_count > racks|length %}<p class="links"><a href="{% url 'rack_list' %}">All {{ rack_count }} racks</a></p>{% endif %}
+    </section>
+    {% endif %}
+    <section class="panel" aria-labelledby="recent">
+      <div class="panel-head"><h2 id="recent">Recent changes</h2></div>
+      <ul class="feed">{% for change in changes %}<li><a class="row-title" href="{% url 'device_timeline' change.device_id %}">{{ change.device.name }}</a><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.actor|default:'automatic' }}</span></li>{% empty %}<li class="muted">Edits and syncs will appear here.</li>{% endfor %}</ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

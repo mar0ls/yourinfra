@@ -1,0 +1,160 @@
+/* Django admin, dressed like the application. The colours mirror :root in main.css. */
+html:root, html[data-theme] {
+  color-scheme: light dark;
+  --yi-bg: light-dark(#f4f6f5, #0e1312);
+  --yi-panel: light-dark(#ffffff, #161d1b);
+  --yi-raised: light-dark(#eef2f0, #1e2724);
+  --yi-text: light-dark(#15201d, #e9f0ed);
+  --yi-muted: light-dark(#52645d, #9db0a8);
+  --yi-border: light-dark(#dbe3df, #28332f);
+  --yi-border-strong: light-dark(#7f948b, #5b7168);
+  --yi-primary: light-dark(#0b6e5f, #7ee2bf);
+  --yi-primary-hover: light-dark(#095a4e, #9aeacd);
+  --yi-on-primary: light-dark(#ffffff, #0b1815);
+  --yi-soft: light-dark(#e0f1ec, #17352c);
+  --yi-danger: light-dark(#ad1f2d, #ff9f9f);
+  --yi-danger-soft: light-dark(#fce9ea, #3a1e20);
+  --yi-warning-soft: light-dark(#fcf0d8, #342a14);
+  --yi-sidebar: 14.5rem;
+  --yi-topbar: 3.75rem;
+
+  --primary: var(--yi-primary);
+  --secondary: var(--yi-primary);
+  --accent: var(--yi-primary);
+  --primary-fg: var(--yi-on-primary);
+  --body-fg: var(--yi-text);
+  --body-bg: var(--yi-panel);
+  --body-quiet-color: var(--yi-muted);
+  --body-medium-color: var(--yi-muted);
+  --body-loud-color: var(--yi-text);
+  --header-color: var(--yi-text);
+  --header-bg: var(--yi-panel);
+  --header-link-color: var(--yi-text);
+  --breadcrumbs-fg: var(--yi-muted);
+  --breadcrumbs-link-fg: var(--yi-primary);
+  --breadcrumbs-bg: transparent;
+  --link-fg: var(--yi-primary);
+  --link-hover-color: var(--yi-primary-hover);
+  --link-selected-fg: var(--yi-primary);
+  --hairline-color: var(--yi-border);
+  --border-color: var(--yi-border-strong);
+  --error-fg: var(--yi-danger);
+  --message-success-bg: var(--yi-soft);
+  --message-warning-bg: var(--yi-warning-soft);
+  --message-error-bg: var(--yi-danger-soft);
+  --message-info-bg: var(--yi-raised);
+  --darkened-bg: var(--yi-raised);
+  --selected-bg: var(--yi-raised);
+  --selected-row: var(--yi-soft);
+  --button-fg: var(--yi-text);
+  --button-bg: var(--yi-panel);
+  --button-hover-bg: var(--yi-raised);
+  --default-button-bg: var(--yi-primary);
+  --default-button-hover-bg: var(--yi-primary-hover);
+  --close-button-bg: var(--yi-raised);
+  --close-button-hover-bg: var(--yi-raised);
+  --delete-button-bg: var(--yi-danger);
+  --delete-button-hover-bg: var(--yi-danger);
+  --object-tools-fg: var(--yi-text);
+  --object-tools-bg: var(--yi-panel);
+  --object-tools-hover-bg: var(--yi-raised);
+  --font-family-primary: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+html:root[data-theme="light"] { color-scheme: light; }
+html:root[data-theme="dark"] { color-scheme: dark; }
+*, *::before, *::after { box-sizing: border-box; }
+html:not(.js) .needs-js { display: none !important; }
+[hidden] { display: none !important; }
+
+body { background: var(--yi-bg); font-size: .875rem; }
+#container { min-height: 100vh; }
+
+/* Top bar and sidebar, as in the application */
+#header { position: sticky; top: 0; z-index: 30; flex: none; display: flex; flex-flow: row nowrap; justify-content: flex-start; align-items: center; gap: .75rem; height: var(--yi-topbar); padding: 0 1.5rem; background: var(--yi-panel); border-bottom: 1px solid var(--yi-border); }
+#header a.yi-brand, #header a.yi-brand:visited { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; color: var(--yi-text); text-decoration: none; white-space: nowrap; }
+.logo-mark { color: #7ee2bf; flex: none; }
+#header a.yi-section, #header a.yi-section:visited { margin-inline-end: auto; padding: .1rem .6rem; border-radius: 999px; background: var(--yi-soft); color: var(--yi-primary); font-size: .75rem; font-weight: 650; text-decoration: none; }
+.yi-button, #header a.yi-button:visited { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 .9rem; border: 1px solid var(--yi-border-strong); border-radius: .375rem; background: var(--yi-panel); color: var(--yi-text); font: 600 .875rem var(--font-family-primary); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.yi-button:hover { background: var(--yi-raised); color: var(--yi-text); }
+#header .yi-menu, .yi-sidebar .yi-narrow-only { display: none; }
+.yi-sidebar { position: fixed; top: var(--yi-topbar); bottom: 0; left: 0; z-index: 25; width: var(--yi-sidebar); display: flex; flex-direction: column; gap: 1.5rem; padding: 1rem .75rem; overflow-y: auto; background: var(--yi-panel); border-right: 1px solid var(--yi-border); }
+.yi-sidebar nav, .yi-foot { display: flex; flex-direction: column; gap: 2px; }
+.yi-sidebar nav p { margin: 1rem .75rem .25rem; color: var(--yi-muted); font-size: .75rem; font-weight: 650; }
+.yi-sidebar a, .yi-sidebar a:visited, .yi-sidebar button { display: flex; align-items: center; width: 100%; min-height: 36px; margin: 0; padding: .25rem .75rem; border: 0; border-radius: .375rem; background: transparent; color: var(--yi-muted); font: 550 .875rem var(--font-family-primary); text-decoration: none; text-align: start; cursor: pointer; }
+.yi-sidebar a:hover, .yi-sidebar button:hover { background: var(--yi-raised); color: var(--yi-text); }
+.yi-sidebar a[aria-current=page] { background: var(--yi-soft); color: var(--yi-primary); font-weight: 650; }
+.yi-foot { margin-top: auto; }
+.yi-foot > span { padding: .5rem .75rem 0; color: var(--yi-muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.yi-scrim { position: fixed; inset: var(--yi-topbar) 0 0; z-index: 24; background: rgb(0 0 0 / .45); }
+#container:has(.yi-sidebar) > .main, #container:has(.yi-sidebar) > nav { margin-inline-start: var(--yi-sidebar); }
+
+/* Content */
+div.breadcrumbs { padding: 1rem 2rem 0; background: transparent; color: var(--yi-muted); font-size: .8125rem; }
+div.breadcrumbs a { color: var(--yi-primary); }
+.main > .content { padding: 1.25rem 2rem 3rem; }
+#content { padding: 0; }
+.content h1 { margin: 0 0 1rem; font-size: 1.55rem; font-weight: 700; letter-spacing: -.015em; color: var(--yi-text); }
+.content h2 { color: var(--yi-text); }
+.yi-lead { max-width: 46rem; margin: -.5rem 0 1.5rem; color: var(--yi-muted); }
+.yi-section-block { margin-bottom: 1.75rem; max-width: 72rem; }
+.yi-section-block h2 { margin: 0 0 .15rem; font-size: 1rem; font-weight: 700; }
+.yi-section-block > p { margin: 0 0 .75rem; color: var(--yi-muted); }
+.yi-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .75rem; margin: 0; padding: 0; }
+.yi-cards li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .9rem 1rem; list-style: none; background: var(--yi-panel); border: 1px solid var(--yi-border); border-radius: .625rem; }
+.yi-cards li > div { min-width: 0; }
+.yi-card-title { display: block; font-size: .9375rem; font-weight: 650; }
+.yi-cards span:not(.yi-card-title) { display: block; color: var(--yi-muted); font-size: .8125rem; }
+.yi-log { margin: .5rem 0 0; padding: 0; }
+.yi-log li { list-style: none; padding: .4rem 0; border-top: 1px solid var(--yi-border); }
+.yi-log span { margin-inline-start: .75rem; color: var(--yi-muted); font-size: .8125rem; }
+
+/* Django's own components */
+.module, .inline-group .tabular, #changelist .changelist-form-container > div, fieldset.module { border-radius: .625rem; }
+fieldset.module, .inline-group .tabular fieldset.module, .change-list .results, #changelist-filter, .change-form form .inline-related:not(.tabular) { background: var(--yi-panel); border: 1px solid var(--yi-border); border-radius: .625rem; }
+fieldset.module { padding: 0 .25rem; margin-bottom: 1rem; }
+.module h2, .module caption, .inline-group h2, #changelist-filter h2, #changelist-filter h3 { background: var(--yi-raised); color: var(--yi-text); font-size: .875rem; font-weight: 650; text-transform: none; letter-spacing: 0; }
+.inline-group .tabular fieldset.module { overflow-x: auto; }
+thead th, tfoot td { background: var(--yi-raised); text-transform: none; font-size: .8125rem; }
+.change-list .results { overflow-x: auto; }
+tr.row1, tr.row2, .row1, .row2 { background: var(--yi-panel); }
+input[type=text], input[type=password], input[type=email], input[type=url], input[type=number], input[type=search], input[type=date], textarea, select, .vTextField { min-height: 36px; padding: .35rem .6rem; background: var(--yi-panel); color: var(--yi-text); border: 1px solid var(--yi-border-strong); border-radius: .375rem; }
+select[multiple] { min-height: 8rem; }
+.button, input[type=submit], input[type=button], .submit-row input, a.button, #changelist-search input[type=submit], .actions .button { min-height: 36px; padding: .4rem .9rem; border: 1px solid var(--yi-border-strong); border-radius: .375rem; background: var(--yi-panel); color: var(--yi-text); font-weight: 600; }
+.button:hover, input[type=submit]:hover, input[type=button]:hover { background: var(--yi-raised); }
+.button.default, input[type=submit].default, .submit-row input.default { background: var(--yi-primary); border-color: var(--yi-primary); color: var(--yi-on-primary); text-transform: none; }
+.button.default:hover, input[type=submit].default:hover, .submit-row input.default:hover { background: var(--yi-primary-hover); }
+.submit-row { background: transparent; border: 0; border-top: 1px solid var(--yi-border); border-radius: 0; padding: .75rem 0; gap: .5rem; }
+.submit-row a.deletelink, .submit-row a.deletelink:visited, .delete-confirmation form input[type=submit] { background: var(--yi-danger); border: 1px solid var(--yi-danger); border-radius: .375rem; color: var(--yi-panel); font-weight: 600; }
+.delete-confirmation form .cancel-link { background: var(--yi-panel); border: 1px solid var(--yi-border-strong); color: var(--yi-text); border-radius: .375rem; }
+.object-tools a:link, .object-tools a:visited { border: 1px solid var(--yi-border-strong); border-radius: .375rem; background-color: var(--yi-panel); color: var(--yi-text); font-size: .8125rem; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.object-tools a:hover { background-color: var(--yi-raised); }
+.object-tools a.addlink { background-color: var(--yi-primary); border-color: var(--yi-primary); color: var(--yi-on-primary); }
+.object-tools a.addlink:hover { background-color: var(--yi-primary-hover); }
+#toolbar, #changelist .actions { background: var(--yi-raised); border-radius: .375rem; }
+ul.messagelist li { margin: 0 0 .75rem; border-radius: .625rem; color: var(--yi-text); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid light-dark(#1d5fd6, #8ae4ff); outline-offset: 2px; }
+
+/* Django's widgets: readable headings and targets of at least 24px */
+.selector .selector-available-title, .selector .selector-chosen-title, .selector-available h2, .selector-chosen h2 { background: var(--yi-raised); color: var(--yi-text); border-color: var(--yi-border-strong); }
+.selector .selector-available-title label, .selector .selector-chosen-title label, .selector .helptext, .selector-chosen .helptext, .selector-available .helptext { color: var(--yi-text); }
+.datetime span.datetimeshortcuts, .datetimeshortcuts { color: var(--yi-muted); }
+.selector-chooseall, .selector-clearall, #changelist-filter a, #changelist-filter summary, .submit-row a.deletelink, .yi-card-title, #header a.yi-section { min-height: 24px; line-height: 24px; }
+.selector-chooseall, .selector-clearall, #changelist-filter li a, .yi-card-title { display: block; }
+.submit-row a.deletelink { line-height: 1.4; min-height: 36px; display: inline-flex; align-items: center; }
+
+@media (max-width: 60rem) {
+  #header { gap: .5rem; padding: 0 .75rem; }
+  #header a.yi-section { display: none; }
+  #header a.yi-brand { margin-inline-end: auto; }
+  #header .yi-back { display: none; }
+  html.js #header .yi-menu { display: inline-flex; min-height: 44px; }
+  .yi-sidebar .yi-narrow-only { display: flex; }
+  html.js .yi-sidebar { left: auto; right: 0; width: min(18rem, 85vw); border-right: 0; border-left: 1px solid var(--yi-border-strong); transform: translateX(100%); visibility: hidden; transition: transform .2s ease, visibility .2s; }
+  html.js.menu-open .yi-sidebar { transform: none; visibility: visible; transition: transform .2s ease; }
+  html.js .yi-sidebar a, html.js .yi-sidebar button { min-height: 44px; }
+  html:not(.js) .yi-sidebar { position: static; width: auto; border-right: 0; border-bottom: 1px solid var(--yi-border); }
+  #container:has(.yi-sidebar) > .main, #container:has(.yi-sidebar) > nav { margin-inline-start: 0; }
+  div.breadcrumbs, .main > .content { padding-inline: .75rem; }
+  .yi-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

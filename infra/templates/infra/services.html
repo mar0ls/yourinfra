@@ -1,0 +1,5 @@
+{% load infra_extras %}
+{% include 'infra/sync_note.html' %}
+{% if services %}<table class="data cards"><thead><tr><th scope="col">Service</th><th scope="col">Device</th><th scope="col">State</th><th scope="col">Measured</th><th scope="col">Response time</th></tr></thead><tbody>
+{% for row in services %}<tr><td class="primary-cell"><strong>{{ row.obj.name }}</strong></td><td data-label="Device"><a href="{% url 'device' row.obj.device_id %}">{{ row.obj.device.name }}</a></td><td data-label="State">{% include 'infra/_state.html' with state=row.state %}</td><td data-label="Measured">{% if row.obj.last_seen %}<time datetime="{{ row.obj.last_seen|date:'c' }}">{{ row.obj.last_seen|date:'Y-m-d H:i:s T' }}</time>{% else %}—{% endif %}</td><td data-label="Response time">{% if row.obj.latency_ms is not None %}{{ row.obj.latency_ms|floatformat:1 }} ms{% else %}—{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% if more_services %}<p class="muted">Showing the first 100 services, ordered by state.</p>{% endif %}{% else %}<p class="muted">{{ empty_services|default:'No monitors are linked to devices yet.' }}</p>{% endif %}

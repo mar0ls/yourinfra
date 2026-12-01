@@ -1,0 +1,20 @@
+{% extends 'infra/base.html' %}
+{% block title %}Field card · {{ device.name }}{% endblock %}
+{% block body %}
+{% include 'infra/_device_header.html' %}
+<section class="panel field-card">
+  <h2>{{ device.name }}</h2>
+  <p><code>{{ device.asset_id }}</code>{% if device.service_tag %} · Service Tag <code>{{ device.service_tag }}</code>{% endif %}</p>
+  <dl class="properties">
+    <div><dt>Vendor / model</dt><dd>{{ device.vendor|default:'—' }} / {{ device.model|default:'—' }}</dd></div>
+    <div><dt>Serial number</dt><dd><code>{{ device.serial|default:'—' }}</code></dd></div>
+    <div><dt>Position</dt><dd>{{ device.position }}</dd></div>
+    <div><dt>Management (iDRAC/iLO/IPMI)</dt>
+    <dd>{% if device.management_url %}<a href="{{ device.management_url }}">{{ device.management_url }}</a>{% else %}Not provided.{% endif %}</dd></div>
+    <div><dt>Warranty</dt>
+    <dd>{% if device.warranty_until %}{% if device.warranty_expired %}<strong role="alert" class="error">Warranty expired</strong> ({{ device.warranty_until|date:'Y-m-d' }}){% else %}Warranty until {{ device.warranty_until|date:'Y-m-d' }}{% endif %}{% else %}Not provided.{% endif %}</dd></div>
+  </dl>
+  <div class="field-card-qr" role="img" aria-label="QR code linking to the device page in YourInfra">{{ qr_svg }}</div>
+  <p class="muted">Scan to open this device in YourInfra on your phone.</p>
+</section>
+{% endblock %}

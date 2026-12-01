@@ -1,0 +1,1 @@
+<ul class="records">{% for item in devices %}<li><a href="{% url 'device' item.pk %}">{{ item.name }}</a> <code>{{ item.asset_id }}</code><span>{{ item.position }}</span></li>{% empty %}<li>{{ empty_label|default:'No devices found.' }}</li>{% endfor %}</ul>

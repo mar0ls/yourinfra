@@ -1,0 +1,16 @@
+.git
+.gitignore
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+*.sqlite3
+*.sqlite3-*
+staticfiles
+var
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.DS_Store

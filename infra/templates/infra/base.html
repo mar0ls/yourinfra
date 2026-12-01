@@ -1,0 +1,90 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}YourInfra{% endblock %}</title>
+<link rel="icon" type="image/svg+xml" href="{% static 'infra/favicon.svg' %}">
+<link rel="stylesheet" href="{% static 'infra/main.css' %}">
+<script src="{% static 'infra/theme.js' %}"></script>
+</head>
+<body>
+{% include 'infra/_icons.html' %}
+{% with current=request.resolver_match.url_name %}
+{% if user.is_authenticated %}
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="{% url 'dashboard' %}">{% include 'infra/_logo.html' %}<span>YourInfra</span></a>
+    <a class="search-open" id="search-open" href="{% url 'search' %}" aria-keyshortcuts="Control+K Meta+K">{% include 'infra/_icon.html' with name='search' %}<span class="search-open-label">Search<span class="search-open-hint"> devices, IPs, MACs, racks…</span></span><kbd>Ctrl K</kbd></a>
+    <div class="topbar-actions">
+      {% if current != 'assistant' and perms.infra.view_device %}<button type="button" class="button ghost needs-js" id="assistant-dock-toggle" data-url="{% url 'assistant' %}" aria-haspopup="dialog" aria-expanded="false" aria-controls="assistant-dock">{% include 'infra/_icon.html' with name='chat' %}<span>Assistant</span></button>{% endif %}
+      {% if perms.infra.add_device and perms.infra.view_device %}<a class="button primary topbar-add" href="{% url 'device_add' %}">{% include 'infra/_icon.html' with name='plus' %}<span>Add device</span></a>{% endif %}
+    </div>
+    <button type="button" class="button menu-toggle needs-js" id="menu-toggle" aria-expanded="false" aria-controls="sidebar">{% include 'infra/_icon.html' with name='menu' %}<span>Menu</span></button>
+  </header>
+  <div class="sidebar" id="sidebar">
+    <nav aria-label="Main navigation">
+      <ul>
+        <li><a href="{% url 'dashboard' %}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='overview' %}Overview</a></li>
+        {% if perms.infra.view_device %}<li><a href="{% url 'device_list' %}"{% if current in 'device_list device device_add device_edit device_card device_timeline device_connections' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='device' %}Devices</a></li>{% endif %}
+        {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"{% if current in 'rack_list rack rack_add rack_edit' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='rack' %}Racks</a></li>{% endif %}
+        {% if perms.infra.view_subnet and perms.infra.view_device %}<li><a href="{% url 'subnets' %}"{% if current in 'subnets subnet_add subnet_edit subnet_delete vlan_add vlan_edit vlan_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='network' %}Networks</a></li>{% endif %}
+        {% if perms.infra.view_service and perms.infra.view_device %}<li><a href="{% url 'availability' %}"{% if current == 'availability' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='pulse' %}Availability</a></li>{% endif %}
+      </ul>
+      <p class="nav-heading">Tools</p>
+      <ul>
+        {% if perms.infra.view_device %}<li><a href="{% url 'assistant' %}"{% if current == 'assistant' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='chat' %}Assistant</a></li>{% endif %}
+        {% if perms.infra.add_device and perms.infra.add_address %}<li><a href="{% url 'import_csv' %}"{% if current == 'import_csv' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='upload' %}CSV import</a></li>{% endif %}
+        {% if user.is_staff %}<li><a href="{% url 'admin:index' %}">{% include 'infra/_icon.html' with name='settings' %}Administration</a></li>{% endif %}
+      </ul>
+    </nav>
+    <div class="sidebar-foot">
+      <button type="button" class="nav-button needs-js" id="theme-toggle">{% include 'infra/_icon.html' with name='theme' %}<span id="theme-label">Theme: system</span></button>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="nav-button">{% include 'infra/_icon.html' with name='logout' %}<span>Sign out</span></button></form>
+      <p class="signed-in">Signed in as <strong>{{ user.get_username }}</strong></p>
+    </div>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+{% endif %}
+  <main id="content"{% if not user.is_authenticated %} class="guest"{% endif %}>
+    {% for message in messages %}<p class="alert {% if message.level_tag == 'warning' %}alert-warning{% elif message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{% if message.level_tag == 'warning' or message.level_tag == 'error' %}{% include 'infra/_icon.html' with name='alert' %}{% else %}{% include 'infra/_icon.html' with name='check' %}{% endif %}<span>{{ message }}</span></p>{% endfor %}
+    {% block body %}{% endblock %}
+  </main>
+{% if user.is_authenticated %}
+</div>
+<dialog id="search-dialog" class="search-dialog" aria-label="Search the inventory">
+  <form action="{% url 'search' %}" method="get" role="search">
+    <label for="search-input" class="visually-hidden">Device name, asset ID, serial, Service Tag, IP, MAC, network or rack</label>
+    <div class="search-field">{% include 'infra/_icon.html' with name='search' %}<input type="search" id="search-input" name="q" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Name, asset ID, serial, IP, MAC, network or rack">
+    <button type="button" class="button ghost icon-only" id="search-close" aria-label="Close search">{% include 'infra/_icon.html' with name='close' %}</button></div>
+  </form>
+  <div id="search-start">
+    <h2>Go to</h2>
+    <ul class="search-results">
+      {% if perms.infra.view_device %}<li><a href="{% url 'device_list' %}"><strong>Devices</strong><span>Browse and filter the inventory</span></a></li>{% endif %}
+      {% if perms.infra.view_device and perms.infra.add_device %}<li><a href="{% url 'device_add' %}"><strong>Add device</strong><span>Record new equipment</span></a></li>{% endif %}
+      {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"><strong>Racks</strong><span>Elevations and free space</span></a></li>{% endif %}
+      {% if perms.infra.view_rack and perms.infra.add_rack %}<li><a href="{% url 'rack_add' %}"><strong>Add rack</strong><span>Create a rack to place devices in</span></a></li>{% endif %}
+    </ul>
+  </div>
+  <div id="search-live" aria-live="polite"></div>
+  <p class="search-keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open {% if perms.infra.change_device %}<kbd class="mod-key">Ctrl</kbd><kbd>Enter</kbd> edit {% endif %}<kbd>Esc</kbd> close</p>
+</dialog>
+{% if current != 'assistant' and perms.infra.view_device %}
+<aside id="assistant-dock" class="assistant-dock" aria-hidden="true" role="dialog" aria-modal="false" aria-label="Infrastructure assistant">
+  <div class="assistant-dock-header">
+    <strong>Assistant</strong>
+    <a href="{% url 'assistant' %}">Full view</a>
+    <button type="button" class="button ghost icon-only" id="assistant-dock-close" aria-label="Close assistant">{% include 'infra/_icon.html' with name='close' %}</button>
+  </div>
+  <div class="assistant-dock-content" id="assistant-dock-content"></div>
+</aside>
+<script src="{% static 'infra/assistant_dock.js' %}" defer></script>
+{% endif %}
+<script src="{% static 'infra/app.js' %}" defer onerror="document.documentElement.classList.remove('js')"></script>
+<script src="{% static 'infra/search.js' %}" defer></script>
+{% endif %}
+{% endwith %}
+</body>
+</html>
