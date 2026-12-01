@@ -65,7 +65,13 @@ class ProxmoxSync(TestCase):
         self.assertIsNone(address.ip)
         self.assertEqual(address.role, 'proxmox-qemu')
         self.assertIn('vmid=101', device.notes)
-        self.assertEqual(Change.objects.count(), 0)  # brand-new records log nothing
+        self.assertEqual(Change.objects.count(), 0)  # new records are in the audit log, not the timeline
+
+    def test_preview_says_what_matched(self):
+        Device.objects.create(asset_id='LAB-01', name='app-server')
+        output = self.run_sync()
+        self.assertIn('Add to app-server [LAB-01]: MAC bc:24:11:00:00:01 (qemu 101 on pve1, matched by name)', output)
+        self.assertIn('New device PVE-105 dev-box (qemu 105 on pve1)', output)
 
     def test_reapplying_is_idempotent(self):
         self.run_sync(apply=True)

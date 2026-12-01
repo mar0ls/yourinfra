@@ -4,6 +4,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from infra.console import printable
 from infra.models import Address, Change
 from infra.topology import match_device_by_identifier
 
@@ -23,27 +24,39 @@ class Command(BaseCommand):
         with transaction.atomic():
             plan = self.build_plan(leases)
             counts = {status: sum(1 for item in plan if item['status'] == status)
-                     for status in ('update', 'create', 'unchanged', 'unmatched')}
-            summary = (f"Updated: {counts['update']}. New: {counts['create']}. "
-                      f"Unchanged: {counts['unchanged']}. Unmatched: {counts['unmatched']}.")
-            if not options['apply']:
-                self.stdout.write('Preview. ' + summary)
-                for item in plan:
-                    if item['status'] == 'unmatched':
-                        self.stdout.write(f"  Unmatched: {item['mac']} {item['ip']} {item['hostname'] or '—'}")
-                return
+                      for status in ('update', 'create', 'unchanged', 'unmatched', 'conflict')}
+            summary = (f"Updated: {counts['update']}. New: {counts['create']}. Unchanged: {counts['unchanged']}. "
+                       f"Unmatched: {counts['unmatched']}. Conflicts: {counts['conflict']}.")
+            self.stdout.write(summary if options['apply'] else 'Preview. ' + summary)
             for item in plan:
-                if item['status'] == 'update':
-                    address = item['address']
-                    before = f"{address.role}: {address.mac} {address.ip}"
-                    address.ip = item['ip']
-                    address.save()
-                    after = f"{address.role}: {address.mac} {address.ip}"
-                    Change.objects.create(device=address.device, actor=None,
-                                          before=f'DHCP — {before}', after=after)
-                elif item['status'] == 'create':
-                    Address.objects.create(device=item['device'], ip=item['ip'], mac=item['mac'], role='dhcp')
-            self.stdout.write(summary)
+                if item['status'] != 'unchanged':
+                    self.stdout.write('  ' + printable(self.describe(item)))
+            if options['apply']:
+                self.apply(plan)
+
+    @staticmethod
+    def describe(item):
+        mac, ip = item['mac'], item['ip']
+        if item['status'] == 'update':
+            return f"Update {item['address'].device}: {mac} {item['address'].ip} -> {ip} (matched by MAC)"
+        if item['status'] == 'create':
+            return f"Add to {item['device']}: {mac} {ip} (matched by hostname {item['hostname']})"
+        if item['status'] == 'conflict':
+            return f"Conflict, skipped: {mac} {ip}: {item['reason']}"
+        return f"Unmatched: {mac} {ip} {item['hostname'] or '—'}"
+
+    @staticmethod
+    def apply(plan):
+        for item in plan:
+            if item['status'] == 'update':
+                address = item['address']
+                before = f'{address.role}: {address.mac} {address.ip}'
+                address.ip = item['ip']
+                address.save()
+                after = f'{address.role}: {address.mac} {address.ip}'
+                Change.objects.create(device=address.device, actor=None, before=f'DHCP — {before}', after=after)
+            elif item['status'] == 'create':
+                Address.objects.create(device=item['device'], ip=item['ip'], mac=item['mac'], role='dhcp')
 
     @staticmethod
     def read_leases(path):
@@ -59,34 +72,43 @@ class Command(BaseCommand):
             fields = line.split()
             if len(fields) < 3:
                 raise CommandError(f'Row {index}: expected at least <expiry> <mac> <ip>.')
-            mac, ip = fields[1].lower(), fields[2]
+            mac = fields[1].lower()
             hostname = fields[3] if len(fields) > 3 and fields[3] != '*' else ''
             if not MAC_RE.fullmatch(mac):
                 raise CommandError(f'Row {index}: invalid MAC address {fields[1]!r}.')
             try:
-                Address(ip=ip).clean_fields(exclude=['device'])
+                address = Address(ip=fields[2])
+                address.clean_fields(exclude=['device'])
             except Exception as exc:
-                raise CommandError(f'Row {index}: invalid IP address {ip!r}.') from exc
-            leases.append({'mac': mac, 'ip': ip, 'hostname': hostname})
+                raise CommandError(f'Row {index}: invalid IP address {fields[2]!r}.') from exc
+            leases.append({'mac': mac, 'ip': address.ip, 'hostname': hostname})
         return leases
 
     def build_plan(self, leases):
         plan = []
+        claimed = {}  # IPs and MACs already planned for writing by an earlier lease
         for lease in leases:
-            mac, ip, hostname = lease['mac'], lease['ip'], lease['hostname']
-            existing = Address.objects.select_related('device').select_for_update().filter(mac=mac).first()
-            if existing:
-                conflict = Address.objects.exclude(pk=existing.pk).filter(ip=ip).exclude(device=existing.device).first()
-                if conflict:
-                    raise CommandError(f'{mac}: address {ip} is already assigned to another device in the inventory.')
-                plan.append({'status': 'unchanged' if existing.ip == ip else 'update',
-                            'mac': mac, 'ip': ip, 'hostname': hostname, 'address': existing})
-                continue
-            if Address.objects.filter(ip=ip).exists():
-                raise CommandError(f'{mac}: address {ip} is already assigned to another device in the inventory.')
-            device = None
-            if hostname:
-                device = match_device_by_identifier(hostname)
-            plan.append({'status': 'create' if device else 'unmatched',
-                        'mac': mac, 'ip': ip, 'hostname': hostname, 'device': device})
+            item = self.plan_lease(lease)
+            if item['status'] in ('update', 'create'):
+                repeated = claimed.get(lease['ip']) or claimed.get(lease['mac'])
+                if repeated:
+                    item = {**lease, 'status': 'conflict', 'reason': f'the file already lists it for {repeated}'}
+                else:
+                    claimed[lease['ip']] = claimed[lease['mac']] = lease['mac']
+            plan.append(item)
         return plan
+
+    @staticmethod
+    def plan_lease(lease):
+        mac, ip = lease['mac'], lease['ip']
+        existing = Address.objects.select_related('device').select_for_update().filter(mac=mac).first()
+        holders = Address.objects.select_related('device').filter(ip=ip)
+        if existing:
+            holders = holders.exclude(pk=existing.pk).exclude(device=existing.device)
+        holder = holders.first()
+        if holder:
+            return {**lease, 'status': 'conflict', 'reason': f'the IP is already recorded on {holder.device}'}
+        if existing:
+            return {**lease, 'status': 'unchanged' if existing.ip == ip else 'update', 'address': existing}
+        device = match_device_by_identifier(lease['hostname']) if lease['hostname'] else None
+        return {**lease, 'status': 'create' if device else 'unmatched', 'device': device}

@@ -35,7 +35,7 @@ class DhcpSync(TestCase):
         self.assertEqual(address.ip, '192.0.2.50')
         self.assertEqual(address.mac, 'aa:bb:cc:dd:ee:01')
         self.assertEqual(address.role, 'dhcp')
-        self.assertEqual(Change.objects.count(), 0)  # a brand-new record logs nothing
+        self.assertEqual(Change.objects.count(), 0)  # a new address is in the audit log, not the timeline
 
     def test_known_mac_with_new_ip_updates_and_logs_a_change(self):
         Address.objects.create(device=self.device, ip='192.0.2.50', mac='aa:bb:cc:dd:ee:01', role='dhcp')
@@ -66,13 +66,37 @@ class DhcpSync(TestCase):
         self.assertEqual(self.device.addresses.count(), 1)
         self.assertFalse(Address.objects.filter(mac='aa:bb:cc:dd:ee:02').exists())
 
-    def test_ip_already_used_by_another_device_is_rejected(self):
+    def test_ip_already_used_by_another_device_is_skipped_and_reported(self):
         other = Device.objects.create(asset_id='LAB-02', name='Other host')
         Address.objects.create(device=other, ip='192.0.2.50', role='management')
-        lines = ['1732740000 aa:bb:cc:dd:ee:01 192.0.2.50 LAB-01 *']
-        with self.assertRaisesMessage(CommandError, 'is already assigned to another device'):
-            self.run_sync(lines, apply=True)
-        self.assertEqual(self.device.addresses.count(), 0)
+        lines = ['1732740000 aa:bb:cc:dd:ee:01 192.0.2.50 LAB-01 *',
+                 '1732740000 aa:bb:cc:dd:ee:02 192.0.2.51 LAB-01 *']
+        output = self.run_sync(lines, apply=True)
+        self.assertIn('Conflicts: 1', output)
+        self.assertIn('already recorded on Other host [LAB-02]', output)
+        self.assertEqual([address.ip for address in self.device.addresses.all()], ['192.0.2.51'])
+
+    def test_preview_names_every_record_it_would_change(self):
+        Address.objects.create(device=self.device, ip='192.0.2.50', mac='aa:bb:cc:dd:ee:01', role='dhcp')
+        output = self.run_sync(['1732740000 aa:bb:cc:dd:ee:01 192.0.2.77 x *',
+                                '1732740000 aa:bb:cc:dd:ee:02 192.0.2.78 lab-01 *'])
+        self.assertIn('Update Office host [LAB-01]: aa:bb:cc:dd:ee:01 192.0.2.50 -> 192.0.2.77 (matched by MAC)',
+                      output)
+        self.assertIn('Add to Office host [LAB-01]: aa:bb:cc:dd:ee:02 192.0.2.78 (matched by hostname lab-01)',
+                      output)
+        self.assertEqual(self.device.addresses.get().ip, '192.0.2.50')
+
+    def test_an_ip_or_mac_listed_twice_is_written_once(self):
+        output = self.run_sync(['1 aa:bb:cc:dd:ee:01 192.0.2.50 LAB-01 *',
+                                '1 aa:bb:cc:dd:ee:02 192.0.2.50 LAB-01 *',
+                                '1 aa:bb:cc:dd:ee:01 192.0.2.51 LAB-01 *'], apply=True)
+        self.assertIn('Conflicts: 2', output)
+        self.assertEqual(self.device.addresses.count(), 1)
+
+    def test_control_characters_in_a_hostname_are_not_sent_to_the_terminal(self):
+        output = self.run_sync(['1 aa:bb:cc:dd:ee:09 192.0.2.60 \x1b[2Jfake *'])
+        self.assertNotIn('\x1b', output)
+        self.assertIn('\\x1b[2Jfake', output)
 
     def test_invalid_mac_in_file_rejects_whole_file(self):
         with self.assertRaisesMessage(CommandError, 'invalid MAC address'):

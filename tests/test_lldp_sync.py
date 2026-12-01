@@ -71,16 +71,28 @@ class LldpSync(TestCase):
             self.run_sync(REAL_LLDP_A_CAPTURE, apply=True, asset_id='NONEXISTENT')
         self.assertFalse(NetworkPort.objects.exists())
 
-    def test_port_already_linked_elsewhere_stops_before_any_write(self):
+    def test_port_already_linked_elsewhere_is_skipped_and_reported(self):
         remote = Device.objects.create(asset_id='LLDP-B', name='lldp-b')
         other = Device.objects.create(asset_id='OTHER', name='Other device')
         occupied = NetworkPort.objects.create(device=self.local, name='veth-a')
         other_port = NetworkPort.objects.create(device=other, name='p1')
         NetworkLink.objects.create(port_a=occupied, port_b=other_port)
-        with self.assertRaisesMessage(CommandError, 'port is already used'):
-            self.run_sync(REAL_LLDP_A_CAPTURE, apply=True)
+        output = self.run_sync(REAL_LLDP_A_CAPTURE, apply=True)
+        self.assertIn('Conflicts: 1', output)
+        self.assertIn('port is already used', output)
         self.assertEqual(NetworkLink.objects.count(), 1)
         self.assertFalse(NetworkPort.objects.filter(device=remote).exists())
+
+    def test_preview_names_the_link_it_would_add(self):
+        Device.objects.create(asset_id='LLDP-B', name='lldp-b')
+        self.assertIn('Link lldp-a [LLDP-A] veth-a <-> lldp-b [LLDP-B] veth-b (matched by name)',
+                      self.run_sync(REAL_LLDP_A_CAPTURE))
+
+    def test_an_overlong_port_name_is_skipped(self):
+        Device.objects.create(asset_id='LLDP-B', name='lldp-b')
+        text = f"lldp.eth0.chassis.name=lldp-b\nlldp.eth0.port.descr={'x' * 81}\n"
+        self.assertIn('Conflicts: 1', self.run_sync(text, apply=True))
+        self.assertFalse(NetworkPort.objects.exists())
 
     def test_incomplete_neighbor_entry_is_rejected(self):
         incomplete = 'lldp.veth-a.chassis.name=lldp-b\n'  # missing port.descr

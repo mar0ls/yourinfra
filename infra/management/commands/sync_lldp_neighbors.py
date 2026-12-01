@@ -4,6 +4,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from infra.console import printable
 from infra.topology import apply_link_plan, match_device_by_identifier, plan_link, resolve_device_or_raise
 
 LINE_RE = re.compile(r'^lldp\.([^.]+)\.(.+)=(.*)$')
@@ -25,25 +26,28 @@ class Command(BaseCommand):
             local_device = resolve_device_or_raise(devices, 'Local device', options['local_asset_id'])
             seen_at = {}
             plan = []
+            conflicts = []
             unmatched = []
             for local_iface, remote_name, remote_port in neighbors:
-                label = f'Interface {local_iface}'
                 remote_device = match_device_by_identifier(remote_name)
                 if remote_device is None:
-                    unmatched.append((local_iface, remote_name, remote_port))
+                    unmatched.append(f'Unmatched: {local_iface} -> {remote_name} ({remote_port})')
                     continue
-                plan.append(plan_link(seen_at, label, local_device, local_iface, remote_device, remote_port))
-            new_count = sum(1 for item in plan if item['status'] == 'new')
-            unchanged_count = len(plan) - new_count
-            summary = (f'New links: {new_count}. Unchanged: {unchanged_count}. '
-                      f'Unmatched: {len(unmatched)}.')
-            if not options['apply']:
-                self.stdout.write('Preview. ' + summary)
-                for local_iface, remote_name, remote_port in unmatched:
-                    self.stdout.write(f'  Unmatched: {local_iface} -> {remote_name} ({remote_port})')
-                return
-            apply_link_plan(plan)
-            self.stdout.write(summary)
+                try:
+                    plan.append(plan_link(seen_at, f'Interface {local_iface}', local_device, local_iface,
+                                          remote_device, remote_port))
+                except CommandError as exc:
+                    conflicts.append(f'Conflict, skipped: {exc}')
+            new = [item for item in plan if item['status'] == 'new']
+            summary = (f'New links: {len(new)}. Unchanged: {len(plan) - len(new)}. '
+                       f'Unmatched: {len(unmatched)}. Conflicts: {len(conflicts)}.')
+            self.stdout.write(summary if options['apply'] else 'Preview. ' + summary)
+            links = [f"Link {item['device_a']} {item['port_a']} <-> {item['device_b']} {item['port_b']} "
+                     '(matched by name)' for item in new]
+            for line in links + conflicts + unmatched:
+                self.stdout.write('  ' + printable(line))
+            if options['apply']:
+                apply_link_plan(plan)
 
     @staticmethod
     def read_neighbors(path):
@@ -68,7 +72,7 @@ class Command(BaseCommand):
         neighbors = []
         for local_iface, fields in groups.items():
             if 'chassis.name' not in fields or 'port.descr' not in fields:
-                raise CommandError(f'Interface {local_iface}: incomplete neighbour entry '
+                raise CommandError(f'Interface {printable(local_iface)}: incomplete neighbour entry '
                                    '(chassis.name or port.descr is missing).')
             neighbors.append((local_iface, fields['chassis.name'], fields['port.descr']))
         return neighbors

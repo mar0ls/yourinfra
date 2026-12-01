@@ -32,6 +32,9 @@ def plan_link(seen_at, label, device_a, port_a_name, device_b, port_b_name):
     `seen_at` tracks which label last claimed each (device, port) key within the
     current run, so the caller can detect the same port used twice in one batch.
     """
+    limit = NetworkPort._meta.get_field('name').max_length
+    if max(len(port_a_name), len(port_b_name)) > limit:
+        raise CommandError(f'{label}: a port name is longer than {limit} characters.')
     key_a = (device_a.pk, port_a_name.casefold())
     key_b = (device_b.pk, port_b_name.casefold())
     if key_a == key_b:
