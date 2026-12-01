@@ -20,25 +20,32 @@ docker compose up -d --build
 docker compose exec app python manage.py createsuperuser
 ```
 
-Open <http://127.0.0.1:8000/>. The database is in the `yourinfra-data` volume, which `docker compose down` keeps.
+Open <http://127.0.0.1:8000/>. The database is in the `yourinfra-data` volume, which `docker compose down` keeps. Compose publishes the port on the loopback address only; see "Network access" below.
 
 Without Compose:
 
 ```sh
 docker build -t yourinfra .
-docker run -d --name yourinfra -p 8000:8000 \
+docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<your key>" \
-  -e YOURINFRA_HOSTS="localhost,127.0.0.1,inventory.example.lan" \
   -v yourinfra-data:/data \
   yourinfra
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
-- Set `YOURINFRA_HOSTS` to every name or address you open the application with. Keep `127.0.0.1` in the list, because the container health check uses it.
-- Keep the secret key. Changing it signs everyone out.
-- The container migrates the database on start, runs `gunicorn` and serves static files with WhiteNoise.
-- It speaks plain HTTP. Behind a TLS reverse proxy set `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent (including subdomains, with preload) and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy.
+- The secret key needs at least 32 characters. Keep it: changing it signs everyone out.
+- The container migrates the database on start, runs `gunicorn` and serves static files with WhiteNoise. Requests and sign-ins are logged to its output.
 - `/healthz/` answers `200 ok` without signing in.
+
+### Network access
+
+The application speaks plain HTTP, so passwords and tokens are readable on the network unless TLS is added. To open it from other machines, put a TLS reverse proxy in front of it and set:
+
+- `YOURINFRA_HOSTS` to every name or address you use. Keep `127.0.0.1` in the list, because the container health check uses it.
+- `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent (including subdomains, with preload) and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy.
+- `YOURINFRA_TRUSTED_PROXIES` to the proxy's address or network, as the application sees it, so that sign-in limits and logs use the client's address from `X-Forwarded-For`.
+
+To publish plain HTTP on a network you trust, set `YOURINFRA_BIND=0.0.0.0` for Compose, or use `-p 8000:8000`, and set `YOURINFRA_HOSTS`.
 
 For PostgreSQL set `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`; `docker-compose.yml` has a commented `db` service.
 
@@ -69,7 +76,9 @@ Devices, addresses, racks, ports, cables, services, VLANs and networks are edite
 - A VLAN used by a network or port cannot be removed. Removing a network keeps the addresses on their devices.
 - The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page.
 
-The timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API `PATCH` requests, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down. Creating a device, adding an address through the API and changes made in `/admin/` are not recorded there.
+The device timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API `PATCH` requests, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down.
+
+The audit log in `/admin/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values.
 
 ## Permissions
 
@@ -94,7 +103,7 @@ Rows are matched by asset ID, serial number or Service Tag. The preview lists ne
 
 ## Network discovery
 
-Each command previews by default and writes only with `--apply`.
+Each command previews by default and writes only with `--apply`. The discovery commands list every change with the record it applies to and what matched it.
 
 ### Cables from CSV
 
@@ -110,7 +119,7 @@ Columns `asset_a,port_a,asset_b,port_b`. An unknown asset ID or a port already u
 python manage.py sync_dhcp_leases /var/lib/misc/dnsmasq.leases [--apply]
 ```
 
-A known MAC with a new address updates that address. An unknown MAC is added to the device whose asset ID or name equals the lease hostname, if exactly one does; otherwise it is reported as unmatched. The whole file is rejected when a lease holds an IP recorded elsewhere: on another device, or, for an unknown MAC, on any record.
+A known MAC with a new address updates that address. An unknown MAC is added to the device whose asset ID or name equals the lease hostname, if exactly one does; otherwise it is reported as unmatched. A lease whose IP is recorded elsewhere (on another device, or, for an unknown MAC, on any record), or that repeats an IP or MAC of an earlier lease, is skipped and reported as a conflict.
 
 ### LLDP
 
@@ -119,9 +128,9 @@ lldpcli show neighbors -f keyvalue > neighbors.txt     # on the device itself
 python manage.py sync_lldp_neighbors LAB-01 neighbors.txt [--apply]
 ```
 
-`LAB-01` is the asset ID of the device the output came from. Neighbours are matched by `chassis.name` against asset IDs and names; unmatched ones are skipped.
+`LAB-01` is the asset ID of the device the output came from. Neighbours are matched by `chassis.name` against asset IDs and names; unmatched ones and conflicts with recorded cables are skipped and reported.
 
-Hostnames and neighbour names come from the network, so any device on it can choose them. Check the source file before using `--apply`.
+Hostnames, neighbour names and guest names are chosen by the devices themselves, so a device can pose as another one. Read the preview before using `--apply`.
 
 ### Proxmox VE
 
@@ -158,7 +167,7 @@ YourInfra does not probe anything. It reads state from an external monitor that 
 ]
 ```
 
-`phase` is `up`, `down`, `pending`, `recovering` or `unknown`; `current` may be `null`; `history` is optional. Samples older than 30 days are dropped.
+`phase` is `up`, `down`, `pending`, `recovering` or `unknown`; `current` may be `null`; `history` is optional. Samples older than 30 days are dropped; a sample more than five minutes in the future makes the sync fail.
 
 Set `YOURINFRA_UPTIME_URL` (base address without `/api/status`) and, if needed, `YOURINFRA_UPTIME_TOKEN` (sent as a bearer token; use HTTPS). Link a monitor ID to a device with "Link monitor", then run:
 
@@ -176,7 +185,7 @@ python manage.py create_api_token <user> --name=<label>   # the token is printed
 curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/
 ```
 
-A token has the permissions of its user. It does not expire; delete it in `/admin/` to revoke it.
+A token has the permissions of its user. It does not expire and survives a password change; delete it in `/admin/` to revoke it.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -186,6 +195,8 @@ A token has the permissions of its user. It does not expire; delete it in `/admi
 | `GET`, `PATCH /api/v1/devices/<asset_id>/` | Read or change a device |
 | `POST /api/v1/devices/<asset_id>/addresses/` | Add an address: `ip`, `mac`, `role` |
 | `GET /api/v1/racks/`, `services/`, `subnets/` (and `<id>/`) | Read only |
+
+Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`.
 
 Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`.
 
@@ -201,9 +212,11 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 
 | Variable | Meaning |
 | --- | --- |
-| `YOURINFRA_SECRET_KEY` | Required unless `YOURINFRA_DEBUG=1` |
+| `YOURINFRA_SECRET_KEY` | At least 32 characters; required unless `YOURINFRA_DEBUG=1` |
 | `YOURINFRA_HOSTS` | Allowed host names, comma separated. Default `localhost,127.0.0.1,[::1]` |
 | `YOURINFRA_HTTPS` | `1` behind TLS |
+| `YOURINFRA_TRUSTED_PROXIES` | Proxy addresses or networks whose `X-Forwarded-For` is believed, comma separated |
+| `YOURINFRA_BIND` | Compose only: address the port is published on. Default `127.0.0.1` |
 | `YOURINFRA_DEBUG` | `1` for local development only |
 | `YOURINFRA_DB` | SQLite file (container: `/data/yourinfra.sqlite3`) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Use PostgreSQL |
@@ -213,9 +226,17 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 | `YOURINFRA_PROXMOX_URL`, `YOURINFRA_PROXMOX_TOKEN`, `YOURINFRA_PROXMOX_FINGERPRINT` | `sync_proxmox` |
 | `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant |
 
-## Sign-in
+## Accounts and sign-in
 
-`/login/` is the only sign-in page. After five failures from one address it is blocked for 30 s, doubling up to 15 minutes. The address is the one that connects to the application, so behind a reverse proxy all users share one counter.
+Administrators create accounts in `/admin/`; everyone changes their own password under "Change password".
+
+`/login/` is the only sign-in page. Failed attempts block further ones for 30 s, doubling up to 15 minutes, after:
+
+- 5 for one account from one address,
+- 20 from one address, across accounts,
+- 20 for one account, across addresses. Someone who knows an account name can therefore lock it out for a while.
+
+Sign-ins, failures and blocked attempts are logged with the account and address.
 
 ## Development
 
