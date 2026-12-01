@@ -23,6 +23,34 @@ docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
+With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.image.yml`](examples/docker-compose.image.yml)):
+
+```yaml
+services:
+  app:
+    image: mar0ls/yourinfra:0.0.1
+    restart: unless-stopped
+    ports:
+      # Reachable from this host only; see README, "Network access", before opening it up.
+      - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"
+    environment:
+      YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY in .env}
+      YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
+      YOURINFRA_HTTPS: ${YOURINFRA_HTTPS:-}
+      YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
+    volumes:
+      - yourinfra-data:/data
+
+volumes:
+  yourinfra-data:
+```
+
+```sh
+python3 -c "import secrets; print('YOURINFRA_SECRET_KEY=' + secrets.token_urlsafe(50))" > .env
+docker compose up -d
+docker compose exec app python manage.py createsuperuser
+```
+
 From the source:
 
 ```sh
