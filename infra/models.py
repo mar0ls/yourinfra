@@ -214,11 +214,6 @@ class Subnet(models.Model):
     def occupies(self, ip):
         return ip_address(ip) in self.network
 
-    def occupied_addresses(self, addresses):
-        network = self.network
-        return sorted((address for address in addresses if address.ip and ip_address(address.ip) in network),
-                      key=lambda address: ip_address(address.ip))
-
 
 class Service(models.Model):
     device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name='services')
