@@ -65,13 +65,18 @@ class ContainerDefaults(TestCase):
             "settings.SECURE_PROXY_SSL_HEADER)"
         )
         full_env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'infra.settings',
-                    'YOURINFRA_SECRET_KEY': 'subprocess-settings-probe-only', **env}
+                    'YOURINFRA_SECRET_KEY': 'subprocess-settings-probe-only-not-a-secret', **env}
         result = subprocess.run([sys.executable, '-c', script], env=full_env,
                                 capture_output=True, text=True, check=True, timeout=15)
         return result.stdout.strip()
 
     def test_plain_http_by_default_so_login_round_trips_without_tls(self):
         self.assertEqual(self.read_cookie_settings({}), 'False False None')
+
+    def test_a_short_secret_key_is_refused_outside_debug_mode(self):
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.read_cookie_settings({'YOURINFRA_SECRET_KEY': 'x' * 31, 'YOURINFRA_DEBUG': ''})
+        self.assertIn('at least 32 characters', failure.exception.stderr)
 
     def test_opting_into_https_marks_cookies_secure_and_trusts_the_proxy_header(self):
         self.assertEqual(self.read_cookie_settings({'YOURINFRA_HTTPS': '1'}),

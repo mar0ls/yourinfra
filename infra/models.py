@@ -299,3 +299,25 @@ class ApiToken(models.Model):
         raw = f'yik_{secrets.token_urlsafe(32)}'
         ApiToken.objects.create(user=user, name=name, key_hash=hashlib.sha256(raw.encode()).hexdigest())
         return raw
+
+
+class AuditEntry(models.Model):
+    """One write to the inventory. Kept when the record or the account is removed."""
+    timestamp = models.DateTimeField('Time', auto_now_add=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name='+')
+    actor_name = models.CharField('Account', max_length=150, blank=True)
+    source = models.CharField(max_length=10, choices=[('web', 'Web'), ('api', 'API'), ('command', 'Command')])
+    action = models.CharField(max_length=10, choices=[('created', 'Created'), ('changed', 'Changed'),
+                                                     ('removed', 'Removed')])
+    kind = models.CharField('Record type', max_length=40)
+    object_id = models.CharField('Record ID', max_length=40)
+    label = models.CharField('Record', max_length=200)
+
+    class Meta:
+        ordering = ['-timestamp', '-pk']
+        verbose_name = 'audit log entry'
+        verbose_name_plural = 'audit log'
+
+    def __str__(self):
+        return f'{self.get_action_display()} {self.kind}: {self.label}'

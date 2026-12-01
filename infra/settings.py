@@ -1,4 +1,5 @@
 import os
+from ipaddress import ip_network
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -10,7 +11,12 @@ if not SECRET_KEY:
     if not DEBUG:
         raise ImproperlyConfigured('Set YOURINFRA_SECRET_KEY or opt into local YOURINFRA_DEBUG=1.')
     SECRET_KEY = 'django-insecure-yourinfra-local-development-only'
+elif not DEBUG and len(SECRET_KEY) < 32:
+    raise ImproperlyConfigured('YOURINFRA_SECRET_KEY must be at least 32 characters long.')
 ALLOWED_HOSTS = os.getenv('YOURINFRA_HOSTS', 'localhost,127.0.0.1,[::1]').split(',')
+# Reverse proxies whose X-Forwarded-For is believed, as addresses or networks.
+TRUSTED_PROXIES = [ip_network(item.strip())
+                   for item in os.getenv('YOURINFRA_TRUSTED_PROXIES', '').split(',') if item.strip()]
 ROOT_URLCONF = 'infra.urls'
 INSTALLED_APPS = [
     'infra', 'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
@@ -20,7 +26,8 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware', 'django.contrib.sessions.middleware.SessionMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.common.CommonMiddleware', 'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware', 'django.contrib.messages.middleware.MessageMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware', 'infra.audit.AuditMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP_DIRS': True,
@@ -41,8 +48,16 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # File-based so that all gunicorn workers share the sign-in throttle.
-CACHES = {'default': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
-                      'LOCATION': os.getenv('YOURINFRA_CACHE_DIR', str(BASE_DIR / 'var' / 'cache'))}}
+CACHE_DIR = os.getenv('YOURINFRA_CACHE_DIR', str(BASE_DIR / 'var' / 'cache'))
+CACHES = {'default': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache', 'LOCATION': CACHE_DIR,
+                      'OPTIONS': {'MAX_ENTRIES': 10_000}}}
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'line': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'line'}},
+    'loggers': {'infra': {'handlers': ['console'], 'level': 'INFO', 'propagate': False}},
+}
 USE_TZ = True
 LANGUAGE_CODE = 'en'
 TIME_ZONE = 'Europe/Warsaw'

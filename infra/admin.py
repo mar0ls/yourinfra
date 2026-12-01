@@ -1,7 +1,8 @@
 from django import forms
 from django.contrib import admin
 
-from .models import Address, ApiToken, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan
+from .models import (Address, ApiToken, AuditEntry, Device, NetworkLink, NetworkPort, Rack, Service, Subnet,
+                     Vlan)
 
 admin.site.site_header = 'YourInfra — administration'
 admin.site.site_title = 'YourInfra'
@@ -101,4 +102,20 @@ class ApiTokenAdmin(admin.ModelAdmin):
     search_fields = ('name', 'user__username')
 
     def has_add_permission(self, request):
+        return False
+
+
+@admin.register(AuditEntry)
+class AuditEntryAdmin(admin.ModelAdmin):
+    list_display = ('timestamp', 'actor_name', 'source', 'action', 'kind', 'label')
+    list_filter = ('source', 'action', 'kind')
+    search_fields = ('label', 'actor_name')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

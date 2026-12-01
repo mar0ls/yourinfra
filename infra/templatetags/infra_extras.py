@@ -26,7 +26,8 @@ def state_label(state):
 ADMIN_SECTIONS = (
     ('People and access', 'Who can sign in, what they may do, and keys for automation.',
      {'User': 'Accounts that can sign in', 'Group': 'Shared sets of permissions',
-      'ApiToken': 'Issue new keys with the create_api_token command'}),
+      'ApiToken': 'Issue new keys with the create_api_token command',
+      'AuditEntry': 'Who created, changed or removed records'}),
     ('Removing records', 'Devices and racks can be deleted only here. Edit them in the application.',
      {'Device': 'A device with history or services is protected', 'Rack': 'Only an empty rack can be deleted'}),
     ('Also editable in the application', 'The same records, as raw tables for bulk corrections.',

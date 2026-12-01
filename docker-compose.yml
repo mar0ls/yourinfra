@@ -2,10 +2,13 @@ services:
   app:
     build: .
     ports:
-      - "8000:8000"
+      # Reachable from this host only. The application speaks plain HTTP; see README before opening it up.
+      - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"
     environment:
       YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY (e.g. in a .env file)}
       YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
+      YOURINFRA_HTTPS: ${YOURINFRA_HTTPS:-}
+      YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
       # External monitor (see README, "Monitoring"):
       # YOURINFRA_UPTIME_URL: http://monitor:8080
       # YOURINFRA_UPTIME_TOKEN: ""

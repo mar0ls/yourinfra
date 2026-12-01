@@ -21,7 +21,7 @@ COPY . .
 
 # Runs with DEBUG off so the manifest storage used at runtime is built.
 # The key only satisfies the settings check and is not kept.
-RUN YOURINFRA_SECRET_KEY=build-time-only-discarded python manage.py collectstatic --noinput
+RUN YOURINFRA_SECRET_KEY=build-time-only-value-discarded-after-collectstatic python manage.py collectstatic --noinput
 
 RUN mkdir -p /data /data/cache && chown -R yourinfra:yourinfra /data
 VOLUME /data
@@ -33,4 +33,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=2).status == 200 else 1)"
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["gunicorn", "infra.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+CMD ["gunicorn", "infra.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--access-logfile", "-"]

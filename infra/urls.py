@@ -4,7 +4,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import api_views, device_parts_views as parts, inventory_views, network_views as networks, views
-from .auth_views import ThrottledLoginView
+from .auth_views import PasswordChange, ThrottledLoginView
 from .health import healthz
 
 urlpatterns = [
@@ -14,6 +14,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('login/', ThrottledLoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
+    path('password/', PasswordChange.as_view(), name='password_change'),
     path('', views.dashboard, name='dashboard'),
     path('availability/', views.availability, name='availability'),
     path('search/', inventory_views.search, name='search'),
