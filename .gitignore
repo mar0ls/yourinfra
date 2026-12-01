@@ -11,3 +11,4 @@ var/
 *.key
 *.pem
 .DS_Store
+docs/manual/build/

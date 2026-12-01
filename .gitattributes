@@ -7,3 +7,4 @@ infra/migrations/*.py linguist-generated=true
 *.svg text eol=lf
 *.png binary
 *.sqlite3 binary
+*.pdf binary

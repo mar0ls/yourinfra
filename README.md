@@ -13,6 +13,18 @@ Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab
 
 ## Docker
 
+Published image:
+
+```sh
+docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
+  -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
+  -v yourinfra-data:/data \
+  mar0ls/yourinfra:0.0.1
+docker exec -it yourinfra python manage.py createsuperuser
+```
+
+From the source:
+
 ```sh
 cp .env.example .env
 python3 -c "import secrets; print(secrets.token_urlsafe(50))"   # put it in .env as YOURINFRA_SECRET_KEY
@@ -21,17 +33,6 @@ docker compose exec app python manage.py createsuperuser
 ```
 
 Open <http://127.0.0.1:8000/>. The database is in the `yourinfra-data` volume, which `docker compose down` keeps. Compose publishes the port on the loopback address only; see "Network access" below.
-
-Without Compose:
-
-```sh
-docker build -t yourinfra .
-docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
-  -e YOURINFRA_SECRET_KEY="<your key>" \
-  -v yourinfra-data:/data \
-  yourinfra
-docker exec -it yourinfra python manage.py createsuperuser
-```
 
 - The secret key needs at least 32 characters. Keep it: changing it signs everyone out.
 - The container migrates the database on start, runs `gunicorn` and serves static files with WhiteNoise. Requests and sign-ins are logged to its output.
@@ -43,7 +44,7 @@ The application speaks plain HTTP, so passwords and tokens are readable on the n
 
 - `YOURINFRA_HOSTS` to every name or address you use. Keep `127.0.0.1` in the list, because the container health check uses it.
 - `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent (including subdomains, with preload) and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy.
-- `YOURINFRA_TRUSTED_PROXIES` to the proxy's address or network, as the application sees it, so that sign-in limits and logs use the client's address from `X-Forwarded-For`.
+- `YOURINFRA_TRUSTED_PROXIES` to the proxy's address as the application sees it (not a range that also contains clients), so that sign-in limits and logs use the client's address from `X-Forwarded-For`.
 
 To publish plain HTTP on a network you trust, set `YOURINFRA_BIND=0.0.0.0` for Compose, or use `-p 8000:8000`, and set `YOURINFRA_HOSTS`.
 
@@ -237,6 +238,11 @@ Administrators create accounts in `/admin/`; everyone changes their own password
 - 20 for one account, across addresses. Someone who knows an account name can therefore lock it out for a while.
 
 Sign-ins, failures and blocked attempts are logged with the account and address.
+
+## Documentation
+
+- [User manual (PDF)](docs/manual/yourinfra-manual.pdf), built from [`docs/manual/`](docs/manual/) with `make -C docs/manual`.
+- [Threat model](docs/threat-model.md).
 
 ## Development
 

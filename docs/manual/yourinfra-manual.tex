@@ -1,0 +1,670 @@
+% Build: latexmk -lualatex yourinfra-manual.tex  (see Makefile)
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{SourceSans3}[Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-RegularIt,
+  BoldItalicFont=*-BoldIt]
+\setmonofont{SourceCodePro}[Extension=.otf, UprightFont=*-Regular, BoldFont=*-Bold, Scale=0.88]
+\usepackage[english]{babel}
+\usepackage[margin=23mm,headheight=14pt]{geometry}
+\usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
+\usepackage[most]{tcolorbox}
+% The release this manual describes; it must match the git tag.
+\newcommand{\appversion}{0.0.1}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
+\newcommand{\releasedate}{1 December 2026}
+
+\definecolor{teal}{HTML}{0B6E5F}
+\definecolor{ink}{HTML}{15201D}
+\definecolor{muted}{HTML}{52645D}
+\definecolor{paper}{HTML}{F4F6F5}
+\definecolor{amber}{HTML}{7D4E00}
+
+\color{ink}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlength{\emergencystretch}{4em}
+\setlist{itemsep=0.15em, topsep=0.2em}
+\titleformat{\section}{\Large\bfseries\color{teal}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.6em}{}
+\captionsetup{font={small,color=muted},labelfont=bf,skip=4pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\color{muted}YourInfra \appversion}
+\rhead{\small\color{muted}User manual}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\lstset{basicstyle=\ttfamily\small, backgroundcolor=\color{paper}, frame=single, rulecolor=\color{paper},
+  framesep=6pt, xleftmargin=6pt, xrightmargin=6pt, breaklines=true, columns=fullflexible, keepspaces=true,
+  upquote=true, showstringspaces=false}
+
+\newtcolorbox{note}{colback=paper, colframe=teal, boxrule=0pt, leftrule=3pt, sharp corners, breakable}
+\newtcolorbox{warning}{colback=amber!6, colframe=amber, boxrule=0pt, leftrule=3pt, sharp corners, breakable}
+
+% \shot[width]{file}{caption}
+\newcommand{\shot}[3][\linewidth]{%
+  \begin{figure}[H]\centering
+    {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.4pt}%
+     \fcolorbox{muted!40}{white}{\includegraphics[width=#1,height=0.52\textheight,keepaspectratio]{img/#2.png}}}
+    \caption{#3}
+  \end{figure}}
+\newcommand{\ui}[1]{\textbf{#1}}
+\newcommand{\perm}[1]{\texttt{#1}}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{28mm}
+  {\fontsize{34}{40}\selectfont\bfseries\color{teal}YourInfra\par}
+  \vspace{4mm}
+  {\LARGE User manual\par}
+  \vspace{3mm}
+  {\large\color{muted}Version \appversion\quad\textbullet\quad \releasedate\par}
+  \vspace{14mm}
+  {\setlength{\fboxsep}{0pt}\fcolorbox{muted!40}{white}{\includegraphics[width=0.92\linewidth]{img/overview.png}}\par}
+  \vfill
+  {\small\color{muted}A self-hosted inventory of devices, racks, IP addresses and cabling.\\
+   All names and addresses in the pictures are made-up examples.\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{What YourInfra does}
+
+YourInfra records the equipment of a home lab or a small site: devices and their IP and MAC addresses, racks,
+ports and cables, VLANs and IP networks. You search it, edit it in the browser, import it from CSV files and read
+it through an API.
+
+It does not scan or probe your network. Discovery works from files and services you point it at (DHCP leases,
+LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. ``Free'' always
+means \emph{not recorded in the inventory}.
+
+\section{Installation}
+
+You need Docker. Use the published image, or build it from the source with Compose.
+
+\subsection{Published image}
+
+\begin{lstlisting}
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
+  -e YOURINFRA_SECRET_KEY="<the printed value>" \
+  -v yourinfra-data:/data \
+  mar0ls/yourinfra:0.0.1
+docker exec -it yourinfra python manage.py createsuperuser
+\end{lstlisting}
+
+Open \texttt{http://127.0.0.1:8000/}. Pass the settings described below with \texttt{-e}. Where this manual writes
+\texttt{docker compose exec app}, use \texttt{docker exec -it yourinfra}, and \texttt{docker cp ... yourinfra:}
+for \texttt{docker compose cp ... app:}.
+
+\subsection{From the source with Compose}
+
+In the project directory, at release \texttt{v\appversion}:
+
+\begin{lstlisting}
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+# put the printed value into .env as YOURINFRA_SECRET_KEY
+docker compose up -d --build
+docker compose exec app python manage.py createsuperuser
+\end{lstlisting}
+
+Open \texttt{http://127.0.0.1:8000/} and sign in with the account you created. The database is kept in the
+\texttt{yourinfra-data} volume and survives \texttt{docker compose down}. Adding the option \texttt{-v} to that
+command deletes it.
+
+The secret key needs at least 32 characters. Keep it: if it changes, everyone is signed out.
+
+\subsection{Opening it to your network}\label{sec:network}
+
+Out of the box the application is reachable only from the computer it runs on. It speaks plain HTTP, so anyone
+on the network could read passwords and API tokens. For access from other machines, put a TLS reverse proxy in
+front of it and set these in \texttt{.env}:
+
+\begin{lstlisting}
+YOURINFRA_HOSTS=inventory.example.lan,127.0.0.1
+YOURINFRA_HTTPS=1
+YOURINFRA_TRUSTED_PROXIES=192.0.2.5
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{YOURINFRA\_HOSTS} lists every name or address you type into the browser. Keep
+        \texttt{127.0.0.1}: the container health check uses it.
+  \item \texttt{YOURINFRA\_HTTPS=1} makes cookies require HTTPS and sends HSTS, including subdomains and
+        preload. Check that this suits your domain. Only the proxy may be able to reach the application.
+  \item \texttt{YOURINFRA\_TRUSTED\_PROXIES} is the proxy's address as the application sees it, so that sign-in
+        limits and logs show the real client. Before you set it, a sign-in through the proxy logs the address to
+        use; with a proxy on the Docker host this is usually the gateway of the container network. Do not give a
+        whole range that also contains clients.
+\end{itemize}
+
+The proxy must pass the original \texttt{Host} header and set \texttt{X-Forwarded-Proto} and
+\texttt{X-Forwarded-For}. For example, a Caddy site block that does so, using Caddy's own certificate authority:
+
+\begin{lstlisting}
+inventory.example.lan {
+    tls internal
+    reverse_proxy 127.0.0.1:8000
+}
+\end{lstlisting}
+
+If the proxy runs on another host, publish the port with \texttt{YOURINFRA\_BIND} (an address of this machine)
+and allow only the proxy to connect to it. Publishing plain HTTP with \texttt{YOURINFRA\_BIND=0.0.0.0} is
+acceptable only on a network where you trust every device.
+
+\subsection{Backup, restore and upgrade}
+
+Back up while the application runs. The copy contains the whole inventory and password hashes, so protect it.
+
+\begin{lstlisting}
+docker compose exec app python -c "
+import sqlite3
+source = sqlite3.connect('/data/yourinfra.sqlite3')
+copy = sqlite3.connect('/tmp/backup.sqlite3')
+source.backup(copy)
+copy.close()
+"
+docker compose cp app:/tmp/backup.sqlite3 ./backup.sqlite3
+\end{lstlisting}
+
+Restoring replaces everything recorded since the backup:
+
+\begin{lstlisting}
+docker compose stop app
+docker compose run --rm -T --no-deps --entrypoint sh app \
+  -c 'cat > /data/yourinfra.sqlite3' < backup.sqlite3
+docker compose start app
+\end{lstlisting}
+
+With a container started from the published image, restore like this:
+
+\begin{lstlisting}
+docker stop yourinfra
+docker run --rm -i -v yourinfra-data:/data --entrypoint sh mar0ls/yourinfra:0.0.1 \
+  -c 'cat > /data/yourinfra.sqlite3' < backup.sqlite3
+docker start yourinfra
+\end{lstlisting}
+
+To upgrade, make a backup first. With Compose, fetch the new release and run
+\texttt{docker compose up -d --build}. With the published image, remove the container (not the volume) and run it
+again with the new version. The database is migrated on start.
+
+With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use \texttt{pg\_dump} instead.
+
+\section{Finding your way}
+
+\shot[0.62\linewidth]{signin}{The sign-in page.}
+
+After signing in you see the overview. The top bar holds search, the assistant and \ui{Add device}. The sidebar
+leads to \ui{Overview}, \ui{Devices}, \ui{Racks}, \ui{Networks}, \ui{Availability}, \ui{Assistant},
+\ui{CSV import} and, for staff accounts, \ui{Administration}. At its foot are \ui{Change password}, the theme
+switch and \ui{Sign out}. You only see the items your permissions allow (section~\ref{sec:permissions}).
+
+\shot{overview}{Overview: counts, services that need attention, upkeep, racks and recent changes.}
+
+\ui{Upkeep} lists duplicate IP addresses and warranties that have ended or end within 90 days. An empty
+inventory shows the first steps instead.
+
+\subsection{Search}
+
+Press \ui{Ctrl K} (\ui{Cmd K} on a Mac) or click the search field. Search finds devices by name, asset ID,
+serial number, Service Tag, IP or MAC address, and also racks and networks.
+
+\begin{itemize}
+  \item A complete IP address shows the exact match first, then addresses that merely start with it.
+  \item The beginning of an address, such as \texttt{192.0.2.}, lists addresses starting with it.
+  \item MAC addresses may be typed with colons, dashes, dots or no separators; four hexadecimal digits are enough.
+  \item Arrow keys move, \ui{Enter} opens, \ui{Ctrl Enter} edits, \ui{Esc} closes.
+\end{itemize}
+
+\shot{search}{Searching for a complete IP address.}
+
+\subsection{Themes and phones}
+
+The theme button cycles through system, light and dark, and remembers the choice in the browser. On a narrow
+screen the sidebar becomes the \ui{Menu} button and tables become cards.
+
+\shot[0.75\linewidth]{dark}{The dark theme.}
+
+\begin{figure}[H]\centering
+  {\setlength{\fboxsep}{0pt}%
+  \fcolorbox{muted!40}{white}{\includegraphics[width=0.36\linewidth]{img/phone-list.png}}\hspace{8mm}%
+  \fcolorbox{muted!40}{white}{\includegraphics[width=0.36\linewidth]{img/phone-menu.png}}}
+  \caption{On a phone: the device list and the menu.}
+\end{figure}
+
+\section{Devices}
+
+\subsection{The list}
+
+\shot{device-list}{The device list.}
+
+The buttons above the search field are ready-made filters: \ui{All}, \ui{Not in a rack}, \ui{Warranty expired},
+\ui{Warranty ending}, \ui{Duplicate IP} and \ui{No IP}. \ui{More filters and sorting} adds location, vendor,
+rack, placement, warranty and addresses, and sorting by name, asset ID or warranty end. Filters are part of the
+page address, so you can bookmark a view. The pencil in a row opens the editor; saving brings you back to the
+same list.
+
+\subsection{A device page}
+
+\shot{device}{A device: its record and addresses, with notes and history below.}
+
+The tabs are \ui{Overview}, \ui{Ports and links}, \ui{Timeline} and \ui{Field card}. The network of each
+address is worked out from the networks you defined, and an address recorded elsewhere is marked \ui{Also on}.
+Copy buttons appear when the page is opened over HTTPS or from the computer that runs it.
+
+\subsection{Adding and editing}
+
+Choose \ui{Add device}, or \ui{Edit device} on a device page. Asset ID and name are required, and the asset ID
+must be unique. Then fill in what you know: vendor, model, serial number, Service Tag, position, management
+address (iDRAC, iLO, IPMI), warranty end and notes.
+
+\shot[0.86\linewidth]{device-edit}{Editing a device and its addresses.}
+
+\textbf{Position.} Pick a rack, the lowest unit the device occupies, its height and the face (front, rear or
+both), or leave the rack empty and describe the location. A position outside the rack or overlapping another
+device is refused.
+
+\textbf{Addresses.} Each row needs an IP or a MAC address and has a role (\texttt{management} unless you change
+it). \ui{Add another address} adds a row; tick \ui{Remove} to delete one. To use an unrecorded address, pick a
+network and click \ui{Fill first free IP}.
+
+\shot[0.8\linewidth]{free-address}{A free address filled in, not yet saved.}
+
+\textbf{Duplicate IP.} If another device already has the address, nothing is saved. The form names the holder.
+Change the address, or tick \ui{Save anyway} when it is correct, for example in separate private networks or for
+a virtual address.
+
+\shot[0.82\linewidth]{duplicate-ip}{The warning about an address in use.}
+
+\begin{note}
+If the record changed after you opened the form (a colleague, a sync or the API), saving is refused. Reload and
+apply your change again.
+\end{note}
+
+\subsection{Timeline}
+
+\shot[0.82\linewidth]{timeline}{The timeline of a device.}
+
+The timeline shows changes made to the device, its addresses, ports and services, changes made by syncs and the
+API, and the moments a monitored service went down or came back. Creating a device is recorded in the audit log
+(section~\ref{sec:audit}).
+
+\subsection{Field card}
+
+A compact page for printing or for a phone in the server room. Its QR code opens the device page. The code holds
+the address you were using when you opened the card, so open it under the name your phone can reach.
+
+\shot[0.72\linewidth]{field-card}{A field card.}
+
+\subsection{Removing a device}
+
+Devices are removed in \ui{Administration}. A device is protected, and cannot be removed, once it has timeline
+entries, monitored services or recorded cables. Keep such a device and note in its location that it is retired.
+
+\section{Racks}
+
+\shot[0.8\linewidth]{racks}{Racks with their free space.}
+
+\ui{Add rack} needs a name, a location and a height from 1 to 100\,U. Name and location together must be unique.
+A rack cannot be made shorter than its highest device.
+
+\shot[0.76\linewidth]{rack}{Front and rear of a rack. The dot shows the state of the device's services.}
+
+Click a free unit to add a device with the rack, unit and face already filled in. Only an empty rack can be
+removed, in \ui{Administration}.
+
+\section{Networks and VLANs}
+
+Add a VLAN (a number from 1 to 4094 and a name), then a network in CIDR form with an optional VLAN. A network
+must be written as its network address: \texttt{192.0.2.0/24}, not \texttt{192.0.2.5/24}.
+
+\shot[0.86\linewidth]{networks}{Networks with their usage, addresses and first free address.}
+
+\begin{itemize}
+  \item Open a network to list the addresses recorded in it. You do not assign addresses to networks; membership
+        follows from the address.
+  \item Used and free counts cover the whole range, including network and broadcast addresses. The suggested
+        first free address skips those two. DHCP ranges and gateways are not known: check before using it.
+  \item \ui{Add device with it} starts a new device with that address.
+  \item Overlapping networks are allowed and announced. Removing a network keeps the addresses on their devices.
+  \item A VLAN number cannot be changed, and a VLAN used by a network or port cannot be removed.
+  \item With more than 500 recorded addresses only the selected network is listed.
+\end{itemize}
+
+\section{Ports and cables}
+
+\shot[0.82\linewidth]{ports}{Ports of a switch and the services on its direct neighbours.}
+
+On \ui{Ports and links}, \ui{Add port} records a port, optionally with an access VLAN, and the device and port
+at the other end of the cable. A remote port that does not exist yet is created. A port holds one cable.
+Removing a port also removes its cable, after a confirmation.
+
+\shot[0.78\linewidth]{port-form}{Editing a port.}
+
+\begin{warning}
+Before unplugging equipment, check the services on direct neighbours. A recorded cable does not show where
+traffic flows or whether another path exists.
+\end{warning}
+
+\section{Service monitoring}
+
+YourInfra reads states from an external monitor; it checks nothing itself. The administrator sets
+\texttt{YOURINFRA\_UPTIME\_URL} (and a token if needed) and runs the synchronisation:
+
+\begin{lstlisting}
+docker compose exec app python manage.py sync_uptime --every 30
+\end{lstlisting}
+
+On a device page choose \ui{Link monitor} and give a service name, the monitor's ID and its check interval. The
+ID cannot be changed later: remove the service and link another. The expected API is described in the project
+README.
+
+\shot[0.86\linewidth]{availability}{Availability, with failures first.}
+
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+State & Meaning \\
+\midrule
+Up, Down & The latest measurement succeeded or failed. \\
+Pending, Recovering & Reported by the monitor while a state is changing. \\
+Stale data & The latest measurement is older than three check intervals. \\
+Monitor missing & The monitor ID is not in the last answer. \\
+Paused & The monitor is disabled. \\
+Unknown & Nothing has been measured yet. \\
+\bottomrule
+\end{tabularx}
+
+If a synchronisation fails, the earlier measurements stay and the page says so. Always read the time of a
+measurement together with its state.
+
+\section{CSV import}
+
+\shot[0.82\linewidth]{import}{The import page.}
+
+\begin{enumerate}
+  \item Download the template and replace the example rows. Use UTF-8 with commas or semicolons, at most
+        200 rows and 64\,KiB.
+  \item \texttt{asset\_id} and \texttt{name} are required. Optional columns: \texttt{vendor}, \texttt{model},
+        \texttt{serial}, \texttt{service\_tag}, \texttt{location}, \texttt{ip}, \texttt{role}.
+  \item Upload the file and read the preview. Nothing has been written yet.
+  \item Click \ui{Approve import} within ten minutes. Duplicate addresses need an extra tick.
+\end{enumerate}
+
+\shot[0.86\linewidth]{import-preview}{The preview of an import with one duplicate address.}
+
+Rows are matched to existing devices by asset ID, serial number or Service Tag. An import adds devices and fills
+empty fields; it never overwrites a stored value. Identifiers that point to different devices stop the import.
+
+\section{Network discovery}
+
+These are commands for the administrator. Each one only shows what it would do; add \texttt{--apply} to write.
+Run them inside the container, after copying the input file into it:
+
+\begin{lstlisting}
+docker compose cp dnsmasq.leases app:/tmp/dnsmasq.leases
+docker compose exec app python manage.py sync_dhcp_leases /tmp/dnsmasq.leases
+\end{lstlisting}
+
+\begin{warning}
+Hostnames, LLDP neighbour names and guest names are chosen by the devices themselves. A device can call itself
+like one of yours, and its address would then be attached there. Read the preview before using \texttt{--apply}.
+\end{warning}
+
+\subsection{DHCP leases (dnsmasq)}
+
+\begin{lstlisting}
+Preview. Updated: 1. New: 1. Unchanged: 0. Unmatched: 1. Conflicts: 1.
+  Update ap-hallway [AP-01]: 02:00:00:00:00:0b 192.0.2.40 -> 192.0.2.41 (matched by MAC)
+  Add to media-server [SRV-04]: de:ad:be:ef:00:01 198.51.100.50 (matched by hostname media-server)
+  Conflict, skipped: de:ad:be:ef:00:02 192.0.2.1: the IP is already recorded on edge-router [NET-01]
+  Unmatched: de:ad:be:ef:00:03 192.0.2.60 phone
+\end{lstlisting}
+
+A known MAC with a new address updates it. An unknown MAC is added to the device whose asset ID or name equals
+the hostname, if exactly one does. Conflicting and unmatched leases are skipped.
+
+\subsection{LLDP neighbours}
+
+On the device itself run \texttt{lldpcli show neighbors -f keyvalue > neighbors.txt}, then import the file with
+that device's asset ID:
+
+\begin{lstlisting}
+$ python manage.py sync_lldp_neighbors NET-01 /tmp/neighbors.txt
+Preview. New links: 1. Unchanged: 0. Unmatched: 1. Conflicts: 1.
+  Link edge-router [NET-01] eth1 <-> backup-nas [SRV-03] eth1 (matched by name)
+  Conflict, skipped: Interface eth2: port is already used by another link in the inventory.
+  Unmatched: eth3 -> printer (lan)
+\end{lstlisting}
+
+\subsection{Cables from a CSV file}
+
+A file with the columns \texttt{asset\_a,port\_a,asset\_b,port\_b}:
+
+\begin{lstlisting}
+$ python manage.py import_links /tmp/links.csv
+Preview: new links: 1. Unchanged: 1.
+\end{lstlisting}
+
+Unlike the discovery commands, an unknown asset ID or an occupied port stops the whole file.
+
+\subsection{Proxmox VE}
+
+Create a read-only token on the Proxmox host:
+
+\begin{lstlisting}
+pveum user add yourinfra@pve
+pveum acl modify / -user yourinfra@pve -role PVEAuditor
+pveum user token add yourinfra@pve sync --privsep 1
+pveum acl modify / -token 'yourinfra@pve!sync' -role PVEAuditor
+\end{lstlisting}
+
+Read the fingerprint of its certificate:
+
+\begin{lstlisting}
+openssl s_client -connect pve.example.lan:8006 </dev/null 2>/dev/null |
+  openssl x509 -noout -fingerprint -sha256
+\end{lstlisting}
+
+Set \texttt{YOURINFRA\_PROXMOX\_URL}, \texttt{YOURINFRA\_PROXMOX\_TOKEN} and
+\texttt{YOURINFRA\_PROXMOX\_FINGERPRINT}, then run \texttt{python manage.py sync\_proxmox}. Guests are matched
+by MAC address, then by the asset ID \texttt{PVE-<vmid>}, then by name; unmatched guests become new devices.
+
+\begin{note}
+Compose passes only the variables listed in \texttt{docker-compose.yml}. Add the monitor, Proxmox or assistant
+variables to its \texttt{environment} section, or give them to the command with
+\texttt{docker compose exec -e NAME=value}.
+\end{note}
+
+\section{Assistant}
+
+\shot[0.86\linewidth]{assistant}{A move proposed by the assistant, waiting for approval.}
+
+Open it from the top bar or the sidebar. Without a language model it understands:
+
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Command & Result \\
+\midrule
+\texttt{search ABC1234} & Finds devices. \\
+\texttt{status} & Shows service states. \\
+\texttt{move SRV-04 R1 U7} & Proposes a move; the rack can also be given as \texttt{\#1}, its ID. \\
+\bottomrule
+\end{tabularx}
+
+Nothing changes until you click \ui{Approve move}, within ten minutes.
+
+An administrator can connect a model with \texttt{YOURINFRA\_AI} (\texttt{ollama}, \texttt{vllm} or
+\texttt{openai}) and \texttt{YOURINFRA\_MODEL}. The question you type is then sent to that model; inventory data
+is not. A cloud model also needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. With a local
+Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state and history of one device.
+
+\section{API}
+
+An administrator issues a token for an account. It is shown once, has that account's permissions, does not
+expire and keeps working after a password change. Delete it in \ui{Administration} to revoke it.
+
+\begin{lstlisting}
+docker compose exec app python manage.py create_api_token alex --name=scripts
+curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/SRV-01/
+\end{lstlisting}
+
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\small}lX@{}}
+\toprule
+\normalfont Request & Purpose \\
+\midrule
+GET /api/v1/token/ & The account and permissions of the token \\
+GET /api/v1/devices/?asset\_id= & List devices \\
+POST /api/v1/devices/ & Create a device (\texttt{asset\_id} required) \\
+GET, PATCH /api/v1/devices/<id>/ & Read or change a device, by asset ID \\
+POST /api/v1/devices/<id>/addresses/ & Add an address: \texttt{ip}, \texttt{mac}, \texttt{role} \\
+GET /api/v1/racks/, services/, subnets/ & Read-only lists and single records \\
+\bottomrule
+\end{tabularx}
+
+To change a device, send the \texttt{revision} you last read; a stale one is refused with 409:
+
+\begin{lstlisting}
+curl -X PATCH http://127.0.0.1:8000/api/v1/devices/SRV-04/ \
+  -H "Authorization: Token $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"revision": 1, "model": "DL360 Gen11"}'
+\end{lstlisting}
+
+An address held by another device is also answered with 409, naming it:
+
+\begin{lstlisting}
+{"detail": "192.0.2.10 is already recorded on another device. Nothing was saved. Send \"allow_duplicate_ip\": true to record it anyway.",
+ "conflicts": [{"asset_id": "SRV-01", "name": "hypervisor-1"}]}
+\end{lstlisting}
+
+Writing needs \perm{view\_device} together with \perm{add\_device}, \perm{change\_device} or
+\perm{add\_address}; setting a rack position also needs \perm{view\_rack}. Other answers: 400 for unknown fields
+or wrong types, 401 without a valid token, 403 without permission, 404 for an unknown record.
+
+\section{Accounts and administration}
+
+\shot{admin}{Administration, for staff accounts.}
+
+Create accounts under \ui{Users}. Operators do not need staff status; give them permissions, directly or through
+a group. Give staff status and the right to edit users only to administrators: such a person can grant
+themselves anything.
+
+\subsection{Permissions}\label{sec:permissions}
+
+\begin{tabularx}{\linewidth}{@{}p{0.34\linewidth}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Task & Permissions \\
+\midrule
+Overview and devices & \perm{view\_device} \\
+Add or edit devices & \perm{add\_device}, \perm{change\_device} \\
+Edit addresses & \perm{add\_address}, \perm{change\_address}, \perm{delete\_address} \\
+Racks & \perm{view\_rack}, \perm{add\_rack}, \perm{change\_rack} \\
+Networks and VLANs & \perm{view\_device}, \perm{view\_subnet}, and add, change or delete of \perm{subnet} and
+\perm{vlan}; VLANs also \perm{view\_vlan} \\
+Ports and cables & \perm{view\_device}, \perm{view\_networkport}, \perm{view\_networklink}, and the matching add,
+change and delete \\
+Services & \perm{view\_device}, \perm{view\_service}, and the matching add, change and delete \\
+CSV import & \perm{view\_device}, \perm{add\_device}, \perm{add\_address}; \perm{change\_device} to fill existing
+devices \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Passwords}
+
+Everyone changes their own password under \ui{Change password}; other sessions of that account are signed out.
+
+\shot[0.7\linewidth]{password}{Changing your password.}
+
+An administrator resets a forgotten one:
+
+\begin{lstlisting}
+docker compose exec app python manage.py changepassword alex
+\end{lstlisting}
+
+\subsection{Audit log}\label{sec:audit}
+
+\shot{audit-log}{The audit log, filtered to changes made in the application.}
+
+The audit log records who created, changed or removed a device, address, rack, port, cable, network, VLAN,
+service or API token, and whether it happened in the browser, through the API or by a command. It cannot be
+edited. It names the record, not the old and new values; those are on the device timeline.
+
+Sign-ins, failures, blocked attempts and requests are written to the container's output:
+
+\begin{lstlisting}
+docker compose logs app
+\end{lstlisting}
+
+\section{Security}
+
+\subsection{Sign-in limits}
+
+Further attempts are blocked for 30 seconds, doubling up to 15 minutes, after 5 failures for one account from
+one address, 20 failures from one address, or 20 failures for one account. Someone who knows an account name can
+therefore lock it out for a while.
+
+\subsection{Running it safely}
+
+\begin{itemize}
+  \item Keep the application on a trusted network or a VPN, behind a TLS proxy (section~\ref{sec:network}).
+  \item Use a long random secret key and a separate read-only Proxmox token.
+  \item Read DHCP, LLDP and Proxmox previews before \texttt{--apply}.
+  \item Delete API tokens that are no longer needed, and after a password may have leaked.
+  \item Set request limits on the proxy: the application has three workers and no rate limit of its own.
+  \item Back up the data volume and control who can reach it; the database is not encrypted.
+\end{itemize}
+
+The threat model, with the findings that are still open, is in \texttt{docs/threat-model.md}.
+
+\section{Troubleshooting}
+
+\begin{tabularx}{\linewidth}{@{}p{0.34\linewidth}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Symptom & What to check \\
+\midrule
+``Bad Request'' (400) on every page & The name in the browser is missing from \texttt{YOURINFRA\_HOSTS}. \\
+Container reported unhealthy & \texttt{127.0.0.1} is missing from \texttt{YOURINFRA\_HOSTS}. \\
+Container stops at start & Read \texttt{docker compose logs app}; a secret key shorter than 32 characters is
+refused. \\
+403 on sign-in or when saving & \texttt{YOURINFRA\_HTTPS=1} while using plain HTTP, or a proxy that does not pass
+\texttt{Host} and \texttt{X-Forwarded-Proto}. \\
+``Too many failed sign-ins'' & Wait for the time shown. \\
+No copy buttons & The page is opened over plain HTTP from another computer. \\
+States show ``Stale data'' & The synchronisation is not running, or runs less often than every three check
+intervals. \\
+\bottomrule
+\end{tabularx}
+
+\section{Settings}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{0.47\linewidth}>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}
+\toprule
+\normalfont Variable & Meaning \\
+\midrule
+\endhead
+YOURINFRA\_SECRET\_KEY & Required; at least 32 characters \\
+YOURINFRA\_HOSTS & Accepted host names, comma separated \\
+YOURINFRA\_HTTPS & \texttt{1} behind TLS \\
+YOURINFRA\_TRUSTED\_PROXIES & Proxy addresses whose \texttt{X-Forwarded-For} is believed \\
+YOURINFRA\_BIND & Compose: address the port is published on \\
+YOURINFRA\_DB & SQLite file \\
+POSTGRES\_HOST, \_PORT, \_DB, \_USER, \_PASSWORD & Use PostgreSQL \\
+YOURINFRA\_CACHE\_DIR & Sign-in counters \\
+YOURINFRA\_STATIC\_ROOT & Static files directory \\
+YOURINFRA\_UPTIME\_URL, \_TOKEN & External monitor \\
+YOURINFRA\_PROXMOX\_URL, \_TOKEN, \_FINGERPRINT & Proxmox synchronisation \\
+YOURINFRA\_AI, YOURINFRA\_MODEL, YOURINFRA\_AI\_URL & Language model \\
+YOURINFRA\_VLLM\_TOKEN, OPENAI\_API\_KEY, YOURINFRA\_ALLOW\_CLOUD & Model credentials and cloud consent \\
+YOURINFRA\_AGENT & \texttt{1} enables local diagnostics \\
+YOURINFRA\_DEBUG & Development only; never on a network \\
+\bottomrule
+\end{longtable}
+
+\end{document}
