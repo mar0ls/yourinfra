@@ -59,8 +59,7 @@ def extract_macs(config):
 def fetch_guests():
     """Return every QEMU VM and LXC container known to the configured Proxmox cluster.
 
-    Raises ValueError if YOURINFRA_PROXMOX_* is unset or malformed, matching the
-    fetch_snapshot()/sync_uptime convention elsewhere in this app.
+    Raises ValueError if YOURINFRA_PROXMOX_* is unset or malformed.
     """
     config = proxmox_config()
     if config is None:

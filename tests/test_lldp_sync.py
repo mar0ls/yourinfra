@@ -7,8 +7,7 @@ from django.test import TestCase
 
 from infra.models import Device, NetworkLink, NetworkPort
 
-# Captured verbatim from a real `lldpcli show neighbors -f keyvalue` run between
-# two containers joined by a direct veth link (genuine LLDP discovery, not fabricated).
+# `lldpcli show neighbors -f keyvalue` output from two containers joined by a veth link.
 REAL_LLDP_A_CAPTURE = """\
 lldp.veth-a.via=LLDP
 lldp.veth-a.rid=1

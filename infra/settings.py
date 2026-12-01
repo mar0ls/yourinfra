@@ -40,9 +40,7 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-# Shared across gunicorn's multiple worker processes (unlike the default
-# per-process LocMemCache) so the login throttle below actually applies no
-# matter which worker handles a given request; no extra service required.
+# File-based so that all gunicorn workers share the sign-in throttle.
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
                       'LOCATION': os.getenv('YOURINFRA_CACHE_DIR', str(BASE_DIR / 'var' / 'cache'))}}
 USE_TZ = True
@@ -58,17 +56,12 @@ STORAGES = {
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
-# Secure cookies require HTTPS to round-trip at all; tying them to "not DEBUG"
-# silently locks everyone out who runs this behind plain HTTP (the common
-# case for a self-hosted Docker Hub pull on a home network). Opt in once a
-# TLS-terminating reverse proxy (or direct HTTPS) is actually in front.
+# Opt-in, not tied to DEBUG: secure cookies would lock out plain-HTTP installs.
 HTTPS = os.getenv('YOURINFRA_HTTPS') == '1'
 SESSION_COOKIE_SECURE = HTTPS
 CSRF_COOKIE_SECURE = HTTPS
 if HTTPS:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    # Opt-in only with HTTPS actually in front, to avoid locking out anyone
-    # testing over plain HTTP; one year, as browsers expect for HSTS to count.
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True

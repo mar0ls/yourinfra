@@ -276,8 +276,7 @@ class Change(models.Model):
 
 
 class ApiToken(models.Model):
-    """A bearer credential for /api/v1/, scoped to whatever Django permissions
-    its owning user already holds — never a separate, broader access level."""
+    """Bearer token for /api/v1/. It carries the permissions of its user."""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='api_tokens')
     name = models.CharField('Name', max_length=80)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
@@ -294,8 +293,7 @@ class ApiToken(models.Model):
 
     @staticmethod
     def issue(user, name):
-        """Create a token row and return the ONE-TIME raw value; only its
-        SHA-256 hash is ever persisted, matching how passwords are handled."""
+        """Create a token and return its raw value, which is not stored (only the SHA-256 hash is)."""
         import hashlib
         import secrets
         raw = f'yik_{secrets.token_urlsafe(32)}'

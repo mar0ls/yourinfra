@@ -1,4 +1,4 @@
-/* Django admin, dressed like the application. The colours mirror :root in main.css. */
+/* Django admin theme. Colours mirror :root in main.css. */
 html:root, html[data-theme] {
   color-scheme: light dark;
   --yi-bg: light-dark(#f4f6f5, #0e1312);

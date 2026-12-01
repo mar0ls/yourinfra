@@ -1,17 +1,15 @@
 services:
   app:
     build: .
-    # Published image once you push it to Docker Hub:
-    # image: yourname/yourinfra:latest
     ports:
       - "8000:8000"
     environment:
       YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY (e.g. in a .env file)}
       YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
-      # Uncomment to point at a monitor running elsewhere on this network:
-      # YOURINFRA_UPTIME_URL: http://uptime-mini:8080
+      # External monitor (see README, "Monitoring"):
+      # YOURINFRA_UPTIME_URL: http://monitor:8080
       # YOURINFRA_UPTIME_TOKEN: ""
-      # Uncomment to enable the AI assistant against a local Ollama reachable from the container:
+      # Assistant backed by an Ollama instance reachable from the container:
       # YOURINFRA_AI: ollama
       # YOURINFRA_MODEL: qwen3.5:4b
       # YOURINFRA_AI_URL: http://host.docker.internal:11434
@@ -23,7 +21,7 @@ services:
       timeout: 3s
       retries: 3
 
-  # Uncomment for PostgreSQL instead of the default SQLite file in the volume above.
+  # PostgreSQL instead of SQLite (also set POSTGRES_HOST and POSTGRES_PASSWORD on the app):
   # db:
   #   image: postgres:16-alpine
   #   environment:
