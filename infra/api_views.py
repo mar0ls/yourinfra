@@ -7,6 +7,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from .api_auth import api_login_required, api_permission_required, paginate
 from .duplicates import other_holders
+from .forms import PLACEMENT_FIELDS
 from .models import Address, Change, Device, Rack, Service, Subnet
 
 DEVICE_WRITABLE_FIELDS = {'name', 'vendor', 'model', 'serial', 'service_tag', 'location',
@@ -18,7 +19,13 @@ MAX_BIG_INT = 2 ** 63 - 1
 
 
 def _is_text(value):
-    return isinstance(value, str) and '\x00' not in value  # PostgreSQL cannot store NUL
+    if not isinstance(value, str) or '\x00' in value:  # PostgreSQL cannot store NUL
+        return False
+    try:
+        value.encode()  # JSON can carry lone surrogates, which no database accepts
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _is_text_or_null(value):
@@ -82,6 +89,13 @@ def whoami(request):
     })
 
 
+def _placement_forbidden(user, fields):
+    """As in the application, choosing a rack position needs permission to view racks."""
+    if set(PLACEMENT_FIELDS) & set(fields) and not user.has_perm('infra.view_rack'):
+        return JsonResponse({'detail': 'The token has no permission to place devices in racks.'}, status=403)
+    return None
+
+
 def serialize_device(device):
     return {
         'id': device.pk,
@@ -117,7 +131,7 @@ def device_list(request):
             qs = qs.filter(asset_id=asset_id)
         return JsonResponse(paginate(request, qs, serialize_device))
 
-    if not request.user.has_perm('infra.add_device'):
+    if not request.user.has_perms(('infra.view_device', 'infra.add_device')):
         return JsonResponse({'detail': 'The token has no permission to create devices.'}, status=403)
     payload, error = _parse_json_object(request)
     if error:
@@ -126,6 +140,9 @@ def device_list(request):
     if unknown:
         return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
     payload, error = _check_values(payload)
+    if error:
+        return error
+    error = _placement_forbidden(request.user, payload)
     if error:
         return error
     if not payload.get('asset_id'):
@@ -151,17 +168,17 @@ def device_list(request):
 @require_http_methods(['GET', 'PATCH'])
 @api_login_required
 def device_detail(request, asset_id):
+    # Permissions come first, so that a token without them cannot probe which asset IDs exist.
+    if not request.user.has_perm('infra.view_device'):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'PATCH' and not request.user.has_perm('infra.change_device'):
+        return JsonResponse({'detail': 'The token has no permission to change devices.'}, status=403)
     device = Device.objects.prefetch_related('addresses').filter(asset_id=asset_id).first()
     if not device:
         return JsonResponse({'detail': 'Device not found.'}, status=404)
-
     if request.method == 'GET':
-        if not request.user.has_perm('infra.view_device'):
-            return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
         return JsonResponse(serialize_device(device))
 
-    if not request.user.has_perm('infra.change_device'):
-        return JsonResponse({'detail': 'The token has no permission to change devices.'}, status=403)
     payload, error = _parse_json_object(request)
     if error:
         return error
@@ -174,6 +191,9 @@ def device_detail(request, asset_id):
     if error:
         return error
     fields = {key: value for key, value in payload.items() if key != 'revision'}
+    error = _placement_forbidden(request.user, fields)
+    if error:
+        return error
     if not fields:
         return JsonResponse({'detail': 'No fields to change.'}, status=400)
     if 'rack' in fields and fields['rack'] is not None and not Rack.objects.filter(pk=fields['rack']).exists():
@@ -198,11 +218,11 @@ def device_detail(request, asset_id):
 @require_http_methods(['POST'])
 @api_login_required
 def device_address_create(request, asset_id):
+    if not request.user.has_perms(('infra.view_device', 'infra.add_address')):
+        return JsonResponse({'detail': 'The token has no permission to add addresses.'}, status=403)
     device = Device.objects.filter(asset_id=asset_id).first()
     if not device:
         return JsonResponse({'detail': 'Device not found.'}, status=404)
-    if not request.user.has_perm('infra.add_address'):
-        return JsonResponse({'detail': 'The token has no permission to add addresses.'}, status=403)
     payload, error = _parse_json_object(request)
     if error:
         return error
@@ -219,7 +239,7 @@ def device_address_create(request, asset_id):
         if address.ip and not payload.get('allow_duplicate_ip'):
             holders = other_holders([address.ip], device.pk)
             if holders:
-                return duplicate_ip_response(request.user, address.ip, holders)
+                return duplicate_ip_response(address.ip, holders)
         address.save()
     except ValidationError as exc:
         return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
@@ -227,12 +247,12 @@ def device_address_create(request, asset_id):
                         status=201)
 
 
-def duplicate_ip_response(user, ip, holders):
-    body = {'detail': f'{ip} is already recorded on another device. Nothing was saved. '
-                      'Send "allow_duplicate_ip": true to record it anyway.'}
-    if user.has_perm('infra.view_device'):
-        body['conflicts'] = [{'asset_id': holder.device.asset_id, 'name': holder.device.name} for holder in holders]
-    return JsonResponse(body, status=409)
+def duplicate_ip_response(ip, holders):
+    return JsonResponse({
+        'detail': f'{ip} is already recorded on another device. Nothing was saved. '
+                  'Send "allow_duplicate_ip": true to record it anyway.',
+        'conflicts': [{'asset_id': holder.device.asset_id, 'name': holder.device.name} for holder in holders],
+    }, status=409)
 
 
 def serialize_rack(rack):

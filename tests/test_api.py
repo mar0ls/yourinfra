@@ -317,13 +317,12 @@ class ApiWriteAddresses(TestCase):
         self.assertEqual(self.add({'ip': '192.0.2.5', 'allow_duplicate_ip': 'false'}).status_code, 400)
         self.assertEqual(self.device.addresses.count(), 0)
 
-    def test_a_conflict_hides_device_names_from_a_token_that_cannot_view_devices(self):
+    def test_adding_an_address_needs_permission_to_view_devices(self):
         Device.objects.create(asset_id='LAB-02', name='Other').addresses.create(ip='192.0.2.5')
         user = get_user_model().objects.create_user('adder')
         user.user_permissions.add(Permission.objects.get(content_type__app_label='infra', codename='add_address'))
         response = self.add({'ip': '192.0.2.5'}, token=ApiToken.issue(user, name='add-only'))
-        self.assertEqual(response.status_code, 409)
-        self.assertNotIn('conflicts', response.json())
+        self.assertEqual(response.status_code, 403)
         self.assertNotIn('LAB-02', response.content.decode())
 
     def test_adding_an_address_with_an_invalid_mac_is_rejected(self):
@@ -340,3 +339,47 @@ class ApiWriteAddresses(TestCase):
     def test_adding_an_address_to_an_unknown_device_is_a_404(self):
         response = self.post('/api/v1/devices/NOPE/addresses/', {'ip': '192.0.2.5'})
         self.assertEqual(response.status_code, 404)
+
+
+class ApiPermissions(TestCase):
+    def setUp(self):
+        self.rack = Rack.objects.create(name='A', location='Lab', units=12)
+        self.device = Device.objects.create(asset_id='LAB-01', name='Server')
+
+    def auth(self, *codenames):
+        user = get_user_model().objects.create_user(f'u{get_user_model().objects.count()}')
+        user.user_permissions.set(Permission.objects.filter(content_type__app_label='infra', codename__in=codenames))
+        return {'HTTP_AUTHORIZATION': f'Token {ApiToken.issue(user, name="t")}'}
+
+    def send(self, method, path, body, headers):
+        return getattr(self.client, method)(path, data=body, content_type='application/json', **headers)
+
+    def test_a_token_without_permissions_cannot_tell_which_asset_ids_exist(self):
+        headers = self.auth()
+        for path in ('/api/v1/devices/LAB-01/', '/api/v1/devices/NOPE/'):
+            self.assertEqual(self.client.get(path, **headers).status_code, 403)
+            self.assertEqual(self.send('patch', path, {'revision': 0}, headers).status_code, 403)
+            self.assertEqual(self.send('post', f'{path}addresses/', {'ip': '192.0.2.1'}, headers).status_code, 403)
+
+    def test_changing_without_viewing_returns_nothing(self):
+        response = self.send('patch', '/api/v1/devices/LAB-01/', {'revision': self.device.revision, 'name': 'x'},
+                             self.auth('change_device'))
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('LAB-01', response.content.decode())
+
+    def test_placing_in_a_rack_needs_permission_to_view_racks(self):
+        headers = self.auth('view_device', 'add_device', 'change_device')
+        moved = self.send('patch', '/api/v1/devices/LAB-01/',
+                          {'revision': self.device.revision, 'rack': self.rack.pk, 'start_u': 1}, headers)
+        created = self.send('post', '/api/v1/devices/', {'asset_id': 'N', 'name': 'n', 'rack': self.rack.pk}, headers)
+        self.assertEqual((moved.status_code, created.status_code), (403, 403))
+        allowed = self.auth('view_device', 'change_device', 'view_rack')
+        moved = self.send('patch', '/api/v1/devices/LAB-01/',
+                          {'revision': self.device.revision, 'rack': self.rack.pk, 'start_u': 1}, allowed)
+        self.assertEqual(moved.status_code, 200)
+
+    def test_text_that_cannot_be_encoded_is_a_400(self):
+        headers = self.auth('view_device', 'add_device')
+        response = self.client.post('/api/v1/devices/', data='{"asset_id": "S", "name": "\\ud800"}',
+                                    content_type='application/json', **headers)
+        self.assertEqual(response.status_code, 400)
