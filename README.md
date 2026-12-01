@@ -1,6 +1,34 @@
-# YourInfra
+<p align="center"><img src="infra/static/infra/favicon.svg" alt="" width="72" height="72"></p>
+<h1 align="center">YourInfra</h1>
+<p align="center">Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site.</p>
 
-Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site. Django, SQLite or PostgreSQL, one container.
+<p align="center">
+  <a href="https://github.com/mar0ls/yourinfra/actions/workflows/ci.yml"><img src="https://github.com/mar0ls/yourinfra/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/mar0ls/yourinfra/tags"><img src="https://img.shields.io/github/v/tag/mar0ls/yourinfra?label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white" alt="Python 3.11">
+  <img src="https://img.shields.io/badge/django-5.2-092E20?logo=django&logoColor=white" alt="Django 5.2">
+  <img src="https://img.shields.io/badge/docker-mar0ls%2Fyourinfra-2496ED?logo=docker&logoColor=white" alt="Docker image mar0ls/yourinfra">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/manual/img/dark.png">
+    <img src="docs/manual/img/overview.png" alt="The YourInfra overview page" width="860">
+  </picture>
+</p>
+
+Django, SQLite or PostgreSQL, one container. The interface, the documentation and the code are in English. The screenshots show made-up data.
+
+## Documentation
+
+| | |
+| --- | --- |
+| [User manual (PDF)](docs/manual/yourinfra-manual.pdf) | Installation, every screen, imports, discovery, API, administration. Built from [`docs/manual/`](docs/manual/) with `make -C docs/manual`. |
+| [Threat model](docs/threat-model.md) | What is protected, what was tested, what is still open. |
+| [Import template](examples/README.md) | A filled-in CSV and a column reference. |
+| [UI notes](DESIGN.md) | Colours, layout and behaviour rules for contributors. |
+| [Security policy](SECURITY.md) | How to report a vulnerability. |
 
 ## Features
 
@@ -266,11 +294,6 @@ Administrators create accounts in `/admin/`; everyone changes their own password
 - 20 for one account, across addresses. Someone who knows an account name can therefore lock it out for a while.
 
 Sign-ins, failures and blocked attempts are logged with the account and address.
-
-## Documentation
-
-- [User manual (PDF)](docs/manual/yourinfra-manual.pdf), built from [`docs/manual/`](docs/manual/) with `make -C docs/manual`.
-- [Threat model](docs/threat-model.md).
 
 ## Development
 
