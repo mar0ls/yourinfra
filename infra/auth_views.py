@@ -35,6 +35,9 @@ class PasswordChange(PasswordChangeView):
     template_name = 'infra/password_change.html'
     success_url = reverse_lazy('password_change')
 
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'label_suffix': ''}
+
     def form_valid(self, form):
         response = super().form_valid(form)
         log.info('password changed user=%r address=%s', self.request.user.get_username(),

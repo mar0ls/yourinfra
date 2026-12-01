@@ -1,8 +1,9 @@
 {% extends 'infra/base.html' %}
+{% load infra_extras %}
 {% block title %}{{ device.name }} · YourInfra{% endblock %}
 {% block body %}
 {% include 'infra/_device_header.html' %}
-<div class="columns">
+<div class="columns device-columns">
   <div class="stack">
     <section class="panel" aria-labelledby="record">
       <div class="panel-head"><h2 id="record">Inventory record</h2></div>
@@ -22,7 +23,7 @@
       <table class="data cards">
         <thead><tr><th scope="col">IP address</th><th scope="col">MAC address</th><th scope="col">Role</th>{% if perms.infra.view_subnet %}<th scope="col">Network</th>{% endif %}</tr></thead>
         <tbody>{% for row in addresses %}<tr>
-          <td data-label="IP address"><div>{% if row.address.ip %}<code>{{ row.address.ip }}</code>{% include 'infra/_copy.html' with value=row.address.ip %}{% else %}<span class="muted">—</span>{% endif %}
+          <td data-label="IP address"><div>{% if row.address.ip %}<code>{{ row.address.ip|wrap_ip }}</code>{% include 'infra/_copy.html' with value=row.address.ip %}{% else %}<span class="muted">—</span>{% endif %}
             {% for holder in row.also_on %}<span class="sub warning">Also on <a href="{% url 'device' holder.pk %}">{{ holder.name }}</a></span>{% endfor %}</div></td>
           <td data-label="MAC address"><div>{% if row.address.mac %}<code>{{ row.address.mac }}</code>{% include 'infra/_copy.html' with value=row.address.mac %}{% else %}<span class="muted">—</span>{% endif %}</div></td>
           <td data-label="Role"><span class="tag">{{ row.address.role }}</span></td>

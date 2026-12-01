@@ -1,4 +1,6 @@
 from django import template
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
 
 register = template.Library()
 
@@ -20,6 +22,12 @@ STATE_LABELS = {
 @register.filter
 def state_label(state):
     return STATE_LABELS.get(state, state)
+
+
+@register.filter
+def wrap_ip(ip):
+    """Let a long IPv6 address wrap after its colons instead of widening a table."""
+    return mark_safe(':<wbr>'.join(escape(group) for group in str(ip).split(':')))
 
 
 # How the administration index and sidebar group Django's alphabetical model list.

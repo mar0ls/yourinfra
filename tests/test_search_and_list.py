@@ -208,3 +208,11 @@ class DeviceList(Base):
     def test_requires_permission_to_view_devices(self):
         self.grant()
         self.assertEqual(self.client.get('/devices/').status_code, 403)
+
+
+class LongAddresses(TestCase):
+    def test_an_ipv6_address_may_wrap_only_after_its_colons(self):
+        from infra.templatetags.infra_extras import wrap_ip
+        self.assertEqual(wrap_ip('2001:db8::1'), '2001:<wbr>db8:<wbr>:<wbr>1')
+        self.assertEqual(wrap_ip('192.0.2.1'), '192.0.2.1')
+        self.assertEqual(wrap_ip('<b>'), '&lt;b&gt;')

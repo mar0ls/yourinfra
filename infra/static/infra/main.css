@@ -212,7 +212,9 @@ a.row-title:hover { color: var(--primary); text-decoration: underline; }
 /* Tables */
 table.data { width: 100%; border-collapse: collapse; text-align: start; }
 .data th { padding: var(--space-2) var(--space-3); background: var(--raised); border-block: 1px solid var(--border); color: var(--muted); font-size: .8125rem; font-weight: 600; text-align: start; }
-.data td { padding: var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.data td { padding: var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: break-word; }
+/* "break-word" keeps names and addresses whole when columns are sized; "anywhere" would split them first. */
+.data code, .data .row-title { overflow-wrap: break-word; }
 .data th:first-child, .data td:first-child { padding-inline-start: var(--space-5); }
 .data th:last-child, .data td:last-child { padding-inline-end: var(--space-5); }
 .data tbody tr:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
@@ -245,6 +247,7 @@ table.data { width: 100%; border-collapse: collapse; text-align: start; }
 .filter-state { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: var(--space-3); font-size: .875rem; }
 .record-form { max-width: 62rem; }
 .record-form.narrow { max-width: 44rem; }
+.form-grid.single { grid-template-columns: minmax(0, 26rem); }
 .field p { margin: var(--space-1) 0 0; font-size: .8125rem; }
 .field-invalid :is(input, select, textarea) { border-color: var(--danger) !important; }
 .address-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); padding: 0 0 var(--space-4); border: 0; border-bottom: 1px solid var(--border); min-width: 0; }
@@ -369,6 +372,13 @@ input[type=file] { margin-bottom: var(--space-3); }
 .message-page { max-width: 34rem; }
 
 /* Narrow screens: one header row with the logo, search and menu */
+/* Narrower windows with tables: the address table gets the full width and cells sit closer together. */
+@media (max-width: 75rem) {
+  .columns.device-columns { grid-template-columns: minmax(0, 1fr); }
+  .data th, .data td { padding-inline: var(--space-2); }
+  .data th:first-child, .data td:first-child { padding-inline-start: var(--space-3); }
+  .data th:last-child, .data td:last-child { padding-inline-end: var(--space-3); }
+}
 @media (max-width: 60rem) {
   .topbar { gap: var(--space-2); padding: 0 var(--space-3); }
   .brand { width: auto; margin-inline-end: auto; }

@@ -1,4 +1,5 @@
 {% extends 'infra/base.html' %}
+{% load infra_extras %}
 {% block title %}Devices · YourInfra{% endblock %}
 {% block body %}
 <div class="page-head">
@@ -39,7 +40,7 @@
       <td class="primary-cell"><a class="row-title" href="{% url 'device' device.pk %}">{{ device.name }}</a><code>{{ device.asset_id }}</code></td>
       {% if show_services %}<td data-label="Services"{% if not device.service_state %} class="is-empty"{% endif %}>{% if device.service_state %}{% include 'infra/_state.html' with state=device.service_state %}{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
       <td data-label="Position"><div>{% if device.rack_id %}{{ device.rack }}<span class="sub">U{{ device.start_u }} · {{ device.height_u }}U</span>{% else %}{{ device.position }}{% endif %}</div></td>
-      <td data-label="Addresses"{% if not device.addresses.all %} class="is-empty"{% endif %}><div>{% for address in device.addresses.all %}<span class="address"><code>{{ address.ip|default:address.mac }}</code>{% if address.ip in duplicate_ips %}<a class="tag tag-warning" href="?q={{ address.ip|urlencode }}">Duplicate</a>{% endif %}</span>{% empty %}<span class="muted">—</span>{% endfor %}</div></td>
+      <td data-label="Addresses"{% if not device.addresses.all %} class="is-empty"{% endif %}><div>{% for address in device.addresses.all %}<span class="address"><code>{% if address.ip %}{{ address.ip|wrap_ip }}{% else %}{{ address.mac }}{% endif %}</code>{% if address.ip in duplicate_ips %}<a class="tag tag-warning" href="?q={{ address.ip|urlencode }}">Duplicate</a>{% endif %}</span>{% empty %}<span class="muted">—</span>{% endfor %}</div></td>
       <td data-label="Vendor / model"{% if not device.vendor and not device.model %} class="is-empty"{% endif %}><div>{{ device.vendor|default:'—' }}{% if device.model %}<span class="sub">{{ device.model }}</span>{% endif %}</div></td>
       <td data-label="Warranty until"{% if not device.warranty_until %} class="is-empty"{% endif %}><div>{% if device.warranty_until %}<time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% if device.warranty_expired %}<span class="sub error">Expired</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</div></td>
       {% if perms.infra.change_device %}<td class="action-cell"><a class="button ghost" href="{% url 'device_edit' device.pk %}?next={{ request.get_full_path|urlencode:'' }}" aria-label="Edit {{ device.name }}">{% include 'infra/_icon.html' with name='edit' %}<span>Edit</span></a></td>{% endif %}
