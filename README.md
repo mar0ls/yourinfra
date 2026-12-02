@@ -65,6 +65,8 @@ services:
       YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY in .env}
       YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
       YOURINFRA_HTTPS: ${YOURINFRA_HTTPS:-}
+      YOURINFRA_HSTS_SUBDOMAINS: ${YOURINFRA_HSTS_SUBDOMAINS:-}
+      YOURINFRA_HSTS_PRELOAD: ${YOURINFRA_HSTS_PRELOAD:-}
       YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
     volumes:
       - yourinfra-data:/data
@@ -99,10 +101,10 @@ Open <http://127.0.0.1:8000/>. The database is in the `yourinfra-data` volume, w
 The application speaks plain HTTP, so passwords and tokens are readable on the network unless TLS is added. To open it from other machines, put a TLS reverse proxy in front of it and set:
 
 - `YOURINFRA_HOSTS` to every name or address you use. Keep `127.0.0.1` in the list, because the container health check uses it.
-- `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent (including subdomains, with preload) and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy.
+- `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy. `YOURINFRA_HSTS_SUBDOMAINS=1` and `YOURINFRA_HSTS_PRELOAD=1` extend HSTS to the whole domain.
 - `YOURINFRA_TRUSTED_PROXIES` to the proxy's address as the application sees it (not a range that also contains clients), so that sign-in limits and logs use the client's address from `X-Forwarded-For`.
 
-To publish plain HTTP on a network you trust, set `YOURINFRA_BIND=0.0.0.0` for Compose, or use `-p 8000:8000`, and set `YOURINFRA_HOSTS`.
+A page opened over plain HTTP from another computer shows a warning. To publish plain HTTP on a network you trust, set `YOURINFRA_BIND=0.0.0.0` for Compose, or use `-p 8000:8000`, and set `YOURINFRA_HOSTS`.
 
 For PostgreSQL set `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`; `docker-compose.yml` has a commented `db` service.
 
@@ -176,7 +178,7 @@ Columns `asset_a,port_a,asset_b,port_b`. An unknown asset ID or a port already u
 python manage.py sync_dhcp_leases /var/lib/misc/dnsmasq.leases [--apply]
 ```
 
-A known MAC with a new address updates that address. An unknown MAC is added to the device whose asset ID or name equals the lease hostname, if exactly one does; otherwise it is reported as unmatched. A lease whose IP is recorded elsewhere (on another device, or, for an unknown MAC, on any record), or that repeats an IP or MAC of an earlier lease, is skipped and reported as a conflict.
+A known MAC with a new address updates that address. For an unknown MAC, a device whose asset ID or name equals the lease hostname is reported; with `--trust-hostnames` the address is added to it, if exactly one matches. A lease whose IP is recorded elsewhere (on another device, or, for an unknown MAC, on any record), or that repeats an IP or MAC of an earlier lease, is skipped and reported as a conflict.
 
 ### LLDP
 
@@ -185,9 +187,9 @@ lldpcli show neighbors -f keyvalue > neighbors.txt     # on the device itself
 python manage.py sync_lldp_neighbors LAB-01 neighbors.txt [--apply]
 ```
 
-`LAB-01` is the asset ID of the device the output came from. Neighbours are matched by `chassis.name` against asset IDs and names; unmatched ones and conflicts with recorded cables are skipped and reported.
+`LAB-01` is the asset ID of the device the output came from. Neighbours are matched by `chassis.name` against asset IDs and names, and the cables are only written with `--trust-names`. Unmatched neighbours and conflicts with recorded cables are skipped and reported.
 
-Hostnames, neighbour names and guest names are chosen by the devices themselves, so a device can pose as another one. Read the preview before using `--apply`.
+Hostnames, neighbour names and guest names are chosen by the devices themselves, so a device can pose as another one. That is why name matching for DHCP and LLDP is opt-in. Read the preview before using `--apply`.
 
 ### Proxmox VE
 
@@ -238,11 +240,11 @@ If a sync fails, the last measurements stay and are marked as such.
 ## API
 
 ```sh
-python manage.py create_api_token <user> --name=<label>   # the token is printed once
+python manage.py create_api_token <user> --name=<label>   # printed once, valid 365 days (--days, --no-expiry)
 curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/
 ```
 
-A token has the permissions of its user. It does not expire and survives a password change; delete it in `/admin/` to revoke it.
+A token has the permissions of its user and expires after the chosen time. It survives a password change; delete it in `/admin/` to revoke it.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -272,6 +274,7 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 | `YOURINFRA_SECRET_KEY` | At least 32 characters; required unless `YOURINFRA_DEBUG=1` |
 | `YOURINFRA_HOSTS` | Allowed host names, comma separated. Default `localhost,127.0.0.1,[::1]` |
 | `YOURINFRA_HTTPS` | `1` behind TLS |
+| `YOURINFRA_HSTS_SUBDOMAINS`, `YOURINFRA_HSTS_PRELOAD` | `1` to include subdomains or request preload |
 | `YOURINFRA_TRUSTED_PROXIES` | Proxy addresses or networks whose `X-Forwarded-For` is believed, comma separated |
 | `YOURINFRA_BIND` | Compose only: address the port is published on. Default `127.0.0.1` |
 | `YOURINFRA_DEBUG` | `1` for local development only |

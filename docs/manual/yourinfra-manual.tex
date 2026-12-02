@@ -12,7 +12,7 @@
 \newcommand{\appversion}{0.0.1}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
-\newcommand{\releasedate}{1 December 2026}
+\newcommand{\releasedate}{2 December 2026}
 
 \definecolor{teal}{HTML}{0B6E5F}
 \definecolor{ink}{HTML}{15201D}
@@ -119,6 +119,8 @@ services:
       YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY in .env}
       YOURINFRA_HOSTS: ${YOURINFRA_HOSTS:-localhost,127.0.0.1}
       YOURINFRA_HTTPS: ${YOURINFRA_HTTPS:-}
+      YOURINFRA_HSTS_SUBDOMAINS: ${YOURINFRA_HSTS_SUBDOMAINS:-}
+      YOURINFRA_HSTS_PRELOAD: ${YOURINFRA_HSTS_PRELOAD:-}
       YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
     volumes:
       - yourinfra-data:/data
@@ -169,8 +171,9 @@ YOURINFRA_TRUSTED_PROXIES=192.0.2.5
 \begin{itemize}
   \item \texttt{YOURINFRA\_HOSTS} lists every name or address you type into the browser. Keep
         \texttt{127.0.0.1}: the container health check uses it.
-  \item \texttt{YOURINFRA\_HTTPS=1} makes cookies require HTTPS and sends HSTS, including subdomains and
-        preload. Check that this suits your domain. Only the proxy may be able to reach the application.
+  \item \texttt{YOURINFRA\_HTTPS=1} makes cookies require HTTPS and sends HSTS. Only the proxy may be able to
+        reach the application. \texttt{YOURINFRA\_HSTS\_SUBDOMAINS=1} and \texttt{YOURINFRA\_HSTS\_PRELOAD=1}
+        extend HSTS to the whole domain; check that this suits it first.
   \item \texttt{YOURINFRA\_TRUSTED\_PROXIES} is the proxy's address as the application sees it, so that sign-in
         limits and logs show the real client. Before you set it, a sign-in through the proxy logs the address to
         use; with a proxy on the Docker host this is usually the gateway of the container network. Do not give a
@@ -189,11 +192,13 @@ inventory.example.lan {
 
 If the proxy runs on another host, publish the port with \texttt{YOURINFRA\_BIND} (an address of this machine)
 and allow only the proxy to connect to it. Publishing plain HTTP with \texttt{YOURINFRA\_BIND=0.0.0.0} is
-acceptable only on a network where you trust every device.
+acceptable only on a network where you trust every device. A page opened over plain HTTP from another computer
+shows a warning.
 
 \subsection{Backup, restore and upgrade}
 
-Back up while the application runs. The copy contains the whole inventory and password hashes, so protect it.
+Back up while the application runs. The copy contains the whole inventory and password hashes. It is not encrypted: keep it somewhere safe or encrypt
+it, for example with \texttt{age} or \texttt{gpg}.
 
 \begin{lstlisting}
 docker compose exec app python -c "
@@ -453,24 +458,25 @@ like one of yours, and its address would then be attached there. Read the previe
 \subsection{DHCP leases (dnsmasq)}
 
 \begin{lstlisting}
-Preview. Updated: 1. New: 1. Unchanged: 0. Unmatched: 1. Conflicts: 1.
+Preview. Updated: 1. New: 0. Unchanged: 0. Unmatched: 1. Conflicts: 1. Not trusted: 1.
   Update ap-hallway [AP-01]: 02:00:00:00:00:0b 192.0.2.40 -> 192.0.2.41 (matched by MAC)
-  Add to media-server [SRV-04]: de:ad:be:ef:00:01 198.51.100.50 (matched by hostname media-server)
+  Not added, hostnames are not trusted: de:ad:be:ef:00:01 198.51.100.50 would go to media-server [SRV-04] (hostname media-server); use --trust-hostnames
   Conflict, skipped: de:ad:be:ef:00:02 192.0.2.1: the IP is already recorded on edge-router [NET-01]
   Unmatched: de:ad:be:ef:00:03 192.0.2.60 phone
 \end{lstlisting}
 
-A known MAC with a new address updates it. An unknown MAC is added to the device whose asset ID or name equals
-the hostname, if exactly one does. Conflicting and unmatched leases are skipped.
+A known MAC with a new address updates it. For an unknown MAC, a device whose asset ID or name equals the hostname
+is only reported. After reading the preview, add \texttt{--trust-hostnames} to attach such addresses.
 
 \subsection{LLDP neighbours}
 
 On the device itself run \texttt{lldpcli show neighbors -f keyvalue > neighbors.txt}, then import the file with
-that device's asset ID:
+that device's asset ID. Neighbours are matched by the names they announce, so cables are written only with
+\texttt{--trust-names}:
 
 \begin{lstlisting}
-$ python manage.py sync_lldp_neighbors NET-01 /tmp/neighbors.txt
-Preview. New links: 1. Unchanged: 0. Unmatched: 1. Conflicts: 1.
+$ python manage.py sync_lldp_neighbors NET-01 /tmp/neighbors.txt --trust-names
+Preview. New links: 1. Unchanged: 0. Unmatched: 1. Conflicts: 1. Not trusted: 0.
   Link edge-router [NET-01] eth1 <-> backup-nas [SRV-03] eth1 (matched by name)
   Conflict, skipped: Interface eth2: port is already used by another link in the inventory.
   Unmatched: eth3 -> printer (lan)
@@ -540,8 +546,9 @@ Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state
 
 \section{API}
 
-An administrator issues a token for an account. It is shown once, has that account's permissions, does not
-expire and keeps working after a password change. Delete it in \ui{Administration} to revoke it.
+An administrator issues a token for an account. It is shown once and has that account's permissions. It expires
+after 365 days; \texttt{--days} changes that and \texttt{--no-expiry} removes the limit. It keeps working after a
+password change: delete it in \ui{Administration} to revoke it.
 
 \begin{lstlisting}
 docker compose exec app python manage.py create_api_token alex --name=scripts
@@ -650,7 +657,7 @@ therefore lock it out for a while.
   \item Use a long random secret key and a separate read-only Proxmox token.
   \item Read DHCP, LLDP and Proxmox previews before \texttt{--apply}.
   \item Delete API tokens that are no longer needed, and after a password may have leaked.
-  \item Set request limits on the proxy: the application has three workers and no rate limit of its own.
+  \item Set rate limits on the proxy: the application refuses bodies over 1\,MiB but does not limit request rates.
   \item Back up the data volume and control who can reach it; the database is not encrypted.
 \end{itemize}
 
@@ -685,6 +692,7 @@ intervals. \\
 YOURINFRA\_SECRET\_KEY & Required; at least 32 characters \\
 YOURINFRA\_HOSTS & Accepted host names, comma separated \\
 YOURINFRA\_HTTPS & \texttt{1} behind TLS \\
+YOURINFRA\_HSTS\_SUBDOMAINS, \_PRELOAD & \texttt{1} to extend HSTS \\
 YOURINFRA\_TRUSTED\_PROXIES & Proxy addresses whose \texttt{X-Forwarded-For} is believed \\
 YOURINFRA\_BIND & Compose: address the port is published on \\
 YOURINFRA\_DB & SQLite file \\
