@@ -36,10 +36,10 @@ class LldpSync(TestCase):
         self.addCleanup(folder.cleanup)
         self.file = Path(folder.name) / 'neighbors.keyvalue.txt'
 
-    def run_sync(self, text, *, apply=False, asset_id='LLDP-A'):
+    def run_sync(self, text, *, apply=False, asset_id='LLDP-A', trust=True):
         self.file.write_text(text, encoding='utf-8')
         output = StringIO()
-        call_command('sync_lldp_neighbors', asset_id, str(self.file), apply=apply, stdout=output)
+        call_command('sync_lldp_neighbors', asset_id, str(self.file), apply=apply, trust_names=trust, stdout=output)
         return output.getvalue()
 
     def test_real_capture_previews_then_applies_a_matched_neighbor(self):
@@ -87,6 +87,13 @@ class LldpSync(TestCase):
         Device.objects.create(asset_id='LLDP-B', name='lldp-b')
         self.assertIn('Link lldp-a [LLDP-A] veth-a <-> lldp-b [LLDP-B] veth-b (matched by name)',
                       self.run_sync(REAL_LLDP_A_CAPTURE))
+
+    def test_neighbour_names_are_only_reported_unless_they_are_trusted(self):
+        Device.objects.create(asset_id='LLDP-B', name='lldp-b')
+        output = self.run_sync(REAL_LLDP_A_CAPTURE, apply=True, trust=False)
+        self.assertIn('Not trusted: 1', output)
+        self.assertIn('Not linked, names are not trusted: veth-a -> lldp-b [LLDP-B] (veth-b); use --trust-names', output)
+        self.assertFalse(NetworkLink.objects.exists())
 
     def test_an_overlong_port_name_is_skipped(self):
         Device.objects.create(asset_id='LLDP-B', name='lldp-b')

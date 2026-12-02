@@ -18,6 +18,9 @@ class Command(BaseCommand):
         parser.add_argument('local_asset_id')
         parser.add_argument('keyvalue_path')
         parser.add_argument('--apply', action='store_true', help='Write the connections; default is preview only.')
+        parser.add_argument('--trust-names', action='store_true',
+                            help='Link neighbours to the device whose asset ID or name they announce. Neighbours '
+                                 'choose their own names, so without this the links are only reported.')
 
     def handle(self, *args, **options):
         neighbors = self.read_neighbors(Path(options['keyvalue_path']))
@@ -27,11 +30,16 @@ class Command(BaseCommand):
             seen_at = {}
             plan = []
             conflicts = []
+            untrusted = []
             unmatched = []
             for local_iface, remote_name, remote_port in neighbors:
                 remote_device = match_device_by_identifier(remote_name)
                 if remote_device is None:
                     unmatched.append(f'Unmatched: {local_iface} -> {remote_name} ({remote_port})')
+                    continue
+                if not options['trust_names']:
+                    untrusted.append(f'Not linked, names are not trusted: {local_iface} -> {remote_device} '
+                                     f'({remote_port}); use --trust-names')
                     continue
                 try:
                     plan.append(plan_link(seen_at, f'Interface {local_iface}', local_device, local_iface,
@@ -40,11 +48,11 @@ class Command(BaseCommand):
                     conflicts.append(f'Conflict, skipped: {exc}')
             new = [item for item in plan if item['status'] == 'new']
             summary = (f'New links: {len(new)}. Unchanged: {len(plan) - len(new)}. '
-                       f'Unmatched: {len(unmatched)}. Conflicts: {len(conflicts)}.')
+                       f'Unmatched: {len(unmatched)}. Conflicts: {len(conflicts)}. Not trusted: {len(untrusted)}.')
             self.stdout.write(summary if options['apply'] else 'Preview. ' + summary)
             links = [f"Link {item['device_a']} {item['port_a']} <-> {item['device_b']} {item['port_b']} "
                      '(matched by name)' for item in new]
-            for line in links + conflicts + unmatched:
+            for line in links + untrusted + conflicts + unmatched:
                 self.stdout.write('  ' + printable(line))
             if options['apply']:
                 apply_link_plan(plan)

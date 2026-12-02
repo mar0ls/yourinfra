@@ -16,10 +16,10 @@ class DhcpSync(TestCase):
         self.addCleanup(folder.cleanup)
         self.file = Path(folder.name) / 'dnsmasq.leases'
 
-    def run_sync(self, lines, *, apply=False):
+    def run_sync(self, lines, *, apply=False, trust=True):
         self.file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
         output = StringIO()
-        call_command('sync_dhcp_leases', str(self.file), apply=apply, stdout=output)
+        call_command('sync_dhcp_leases', str(self.file), apply=apply, trust_hostnames=trust, stdout=output)
         return output.getvalue()
 
     def test_address_mac_format_is_validated(self):
@@ -85,6 +85,19 @@ class DhcpSync(TestCase):
         self.assertIn('Add to Office host [LAB-01]: aa:bb:cc:dd:ee:02 192.0.2.78 (matched by hostname lab-01)',
                       output)
         self.assertEqual(self.device.addresses.get().ip, '192.0.2.50')
+
+    def test_hostnames_are_only_reported_unless_they_are_trusted(self):
+        lines = ['1 aa:bb:cc:dd:ee:01 192.0.2.50 LAB-01 *']
+        output = self.run_sync(lines, apply=True, trust=False)
+        self.assertIn('Not trusted: 1', output)
+        self.assertIn('Not added, hostnames are not trusted: aa:bb:cc:dd:ee:01 192.0.2.50 would go to Office host '
+                      '[LAB-01] (hostname LAB-01); use --trust-hostnames', output)
+        self.assertEqual(self.device.addresses.count(), 0)
+
+    def test_a_known_mac_is_still_updated_without_trusting_hostnames(self):
+        Address.objects.create(device=self.device, ip='192.0.2.50', mac='aa:bb:cc:dd:ee:01', role='dhcp')
+        self.run_sync(['1 aa:bb:cc:dd:ee:01 192.0.2.77 other *'], apply=True, trust=False)
+        self.assertEqual(self.device.addresses.get().ip, '192.0.2.77')
 
     def test_an_ip_or_mac_listed_twice_is_written_once(self):
         output = self.run_sync(['1 aa:bb:cc:dd:ee:01 192.0.2.50 LAB-01 *',
