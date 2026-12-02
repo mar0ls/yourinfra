@@ -49,6 +49,7 @@
   <div class="scrim" id="scrim" hidden></div>
 {% endif %}
   <main id="content"{% if not user.is_authenticated %} class="guest"{% endif %}>
+    {% if insecure_connection %}<p class="alert alert-warning" role="alert">{% include 'infra/_icon.html' with name='alert' %}<span>This connection is not encrypted, so passwords and tokens can be read on the network. Open YourInfra through HTTPS (see the manual, “Opening it to your network”).</span></p>{% endif %}
     {% for message in messages %}<p class="alert {% if message.level_tag == 'warning' %}alert-warning{% elif message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{% if message.level_tag == 'warning' or message.level_tag == 'error' %}{% include 'infra/_icon.html' with name='alert' %}{% else %}{% include 'infra/_icon.html' with name='check' %}{% endif %}<span>{{ message }}</span></p>{% endfor %}
     {% block body %}{% endblock %}
   </main>
@@ -83,7 +84,7 @@
 </aside>
 <script src="{% static 'infra/assistant_dock.js' %}" defer></script>
 {% endif %}
-<script src="{% static 'infra/app.js' %}" defer onerror="document.documentElement.classList.remove('js')"></script>
+<script src="{% static 'infra/app.js' %}" defer data-enhance></script>
 <script src="{% static 'infra/search.js' %}" defer></script>
 {% endif %}
 {% endwith %}

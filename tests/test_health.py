@@ -78,6 +78,18 @@ class ContainerDefaults(TestCase):
             self.read_cookie_settings({'YOURINFRA_SECRET_KEY': 'x' * 31, 'YOURINFRA_DEBUG': ''})
         self.assertIn('at least 32 characters', failure.exception.stderr)
 
+    def test_hsts_for_subdomains_and_preload_is_opt_in(self):
+        script = ("import django; django.setup(); from django.conf import settings; "
+                  "print(settings.SECURE_HSTS_INCLUDE_SUBDOMAINS, settings.SECURE_HSTS_PRELOAD)")
+        base = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'infra.settings', 'YOURINFRA_HTTPS': '1',
+                'YOURINFRA_SECRET_KEY': 'subprocess-settings-probe-only-not-a-secret'}
+
+        def read(extra):
+            return subprocess.run([sys.executable, '-c', script], env={**base, **extra}, capture_output=True,
+                                  text=True, check=True, timeout=15).stdout.strip()
+        self.assertEqual(read({}), 'False False')
+        self.assertEqual(read({'YOURINFRA_HSTS_SUBDOMAINS': '1', 'YOURINFRA_HSTS_PRELOAD': '1'}), 'True True')
+
     def test_opting_into_https_marks_cookies_secure_and_trusts_the_proxy_header(self):
         self.assertEqual(self.read_cookie_settings({'YOURINFRA_HTTPS': '1'}),
                          "True True ('HTTP_X_FORWARDED_PROTO', 'https')")
