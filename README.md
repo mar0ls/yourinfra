@@ -297,6 +297,8 @@ Sign-ins, failures and blocked attempts are logged with the account and address.
 
 ## Development
 
+`requirements.txt` holds version ranges; `requirements.lock` pins exact versions with hashes and is what the image and CI install. After changing the ranges: `pip-compile --generate-hashes --strip-extras requirements.txt -o requirements.lock`.
+
 ```sh
 YOURINFRA_DEBUG=1 python manage.py test
 YOURINFRA_DEBUG=1 python manage.py check

@@ -1,4 +1,5 @@
-FROM python:3.11-slim AS runtime
+# Pinned by digest; Dependabot proposes newer ones.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
 
 LABEL org.opencontainers.image.title="YourInfra" \
       org.opencontainers.image.description="Self-hosted inventory of devices, racks and networks." \
@@ -14,8 +15,13 @@ WORKDIR /app
 
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin yourinfra
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Security fixes released after the base image was built.
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.lock .
+# The packaging tools are not needed at run time and carry their own advisories.
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && pip uninstall -y setuptools wheel
 
 COPY . .
 

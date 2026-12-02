@@ -9,17 +9,21 @@ jobs:
   test-sqlite:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt
+      - run: pip install --require-hashes -r requirements.lock
       - env:
           YOURINFRA_DEBUG: "1"
         run: |
           python manage.py test -v 2
           python manage.py check
           python manage.py makemigrations --check --dry-run
+      - name: Known vulnerabilities in the pinned dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.lock --require-hashes --disable-pip
 
   test-postgres:
     runs-on: ubuntu-latest
@@ -38,11 +42,11 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt
+      - run: pip install --require-hashes -r requirements.lock
       - env:
           YOURINFRA_DEBUG: "1"
           POSTGRES_HOST: 127.0.0.1
@@ -56,8 +60,14 @@ jobs:
   docker-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: docker build -t yourinfra:ci .
+      - name: Fail on a vulnerability that has a fix
+        run: |
+          # Trivy 0.77.0, pinned by digest.
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed yourinfra:ci
       - name: Run the real image and smoke-test it over HTTP
         run: |
           docker run -d --name yourinfra-ci -p 18000:8000 \
