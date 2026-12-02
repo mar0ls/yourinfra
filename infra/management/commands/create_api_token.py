@@ -1,5 +1,8 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from infra.models import ApiToken
 
@@ -11,6 +14,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('username')
         parser.add_argument('--name', default='api', help='Label for this token (shown in /admin/, not secret).')
+        parser.add_argument('--days', type=int, default=365, help='Days until the token expires. Default 365.')
+        parser.add_argument('--no-expiry', action='store_true', help='Issue a token that never expires.')
 
     def handle(self, *args, **options):
         User = get_user_model()
@@ -18,6 +23,10 @@ class Command(BaseCommand):
             user = User.objects.get(username=options['username'])
         except User.DoesNotExist as exc:
             raise CommandError(f"No such user: {options['username']!r}.") from exc
-        raw = ApiToken.issue(user, name=options['name'])
+        if options['days'] < 1:
+            raise CommandError('--days must be at least 1.')
+        expires = None if options['no_expiry'] else timezone.now() + timedelta(days=options['days'])
+        raw = ApiToken.issue(user, name=options['name'], expires=expires)
         self.stdout.write(f'Token for {user}: {raw}')
+        self.stdout.write(f'Expires: {expires:%Y-%m-%d}' if expires else 'Expires: never')
         self.stdout.write('Save it now — it cannot be shown again.')

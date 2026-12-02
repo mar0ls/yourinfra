@@ -96,7 +96,7 @@ class SubnetAdmin(admin.ModelAdmin):
 class ApiTokenAdmin(admin.ModelAdmin):
     # The raw token value is never stored, so there is nothing to show or
     # edit here beyond metadata; issue new tokens with `create_api_token`.
-    list_display = ('name', 'user', 'created', 'last_used')
+    list_display = ('name', 'user', 'created', 'last_used', 'expires')
     list_select_related = ('user',)
     readonly_fields = ('user', 'name', 'key_hash', 'created', 'last_used')
     search_fields = ('name', 'user__username')

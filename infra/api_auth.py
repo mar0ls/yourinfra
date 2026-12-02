@@ -19,7 +19,7 @@ def authenticate_token(request):
         return None
     key_hash = hashlib.sha256(raw.encode()).hexdigest()
     token = ApiToken.objects.select_related('user').filter(key_hash=key_hash).first()
-    if not token or not token.user.is_active:
+    if not token or not token.user.is_active or (token.expires and token.expires <= timezone.now()):
         return None
     ApiToken.objects.filter(pk=token.pk).update(last_used=timezone.now())
     return token.user

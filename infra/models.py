@@ -282,6 +282,7 @@ class ApiToken(models.Model):
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     created = models.DateTimeField(auto_now_add=True)
     last_used = models.DateTimeField('Last used', null=True, blank=True, editable=False)
+    expires = models.DateTimeField('Expires', null=True, blank=True)
 
     class Meta:
         ordering = ['-created']
@@ -292,12 +293,12 @@ class ApiToken(models.Model):
         return f'{self.name} ({self.user})'
 
     @staticmethod
-    def issue(user, name):
+    def issue(user, name, expires=None):
         """Create a token and return its raw value, which is not stored (only the SHA-256 hash is)."""
         import hashlib
         import secrets
         raw = f'yik_{secrets.token_urlsafe(32)}'
-        ApiToken.objects.create(user=user, name=name, key_hash=hashlib.sha256(raw.encode()).hexdigest())
+        ApiToken.objects.create(user=user, name=name, expires=expires, key_hash=hashlib.sha256(raw.encode()).hexdigest())
         return raw
 
 

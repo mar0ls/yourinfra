@@ -158,6 +158,37 @@ class ApiIndexAndToken(TestCase):
         self.assertEqual(response.status_code, 401)
 
 
+class ApiTokenExpiry(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('agent', password='whatever-123')
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label='infra', codename='view_device'))
+
+    def get(self, raw):
+        return self.client.get('/api/v1/devices/', HTTP_AUTHORIZATION=f'Token {raw}').status_code
+
+    def test_a_token_stops_working_when_it_expires(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        valid = ApiToken.issue(self.user, name='t', expires=timezone.now() + timedelta(days=1))
+        expired = ApiToken.issue(self.user, name='old', expires=timezone.now() - timedelta(seconds=1))
+        self.assertEqual((self.get(valid), self.get(expired)), (200, 401))
+
+    def test_the_command_sets_a_year_unless_told_otherwise(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('create_api_token', 'agent', stdout=out)
+        self.assertRegex(out.getvalue(), r'Expires: \d{4}-\d{2}-\d{2}')
+        self.assertIsNotNone(ApiToken.objects.get().expires)
+        ApiToken.objects.all().delete()
+        out = StringIO()
+        call_command('create_api_token', 'agent', no_expiry=True, stdout=out)
+        self.assertIn('Expires: never', out.getvalue())
+        self.assertIsNone(ApiToken.objects.get().expires)
+
+
 class ApiTokenManagementCommand(TestCase):
     def test_create_api_token_command_prints_the_raw_value_exactly_once(self):
         from io import StringIO
