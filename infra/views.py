@@ -172,16 +172,20 @@ def address_rows(device, user):
             for address in addresses]
 
 
+def qr_svg(url):
+    qr = qrcode.make(url, image_factory=SvgPathImage)
+    buffer = BytesIO()
+    qr.save(buffer)
+    return mark_safe(buffer.getvalue().decode())
+
+
 @login_required
 @permission_required('infra.view_device', raise_exception=True)
 @require_safe
 def device_card(request, pk):
     device = get_object_or_404(Device, pk=pk)
     target = request.build_absolute_uri(reverse('device', args=[device.pk]))
-    qr = qrcode.make(target, image_factory=SvgPathImage)
-    buffer = BytesIO()
-    qr.save(buffer)
-    return render(request, 'infra/device_card.html', {'device': device, 'qr_svg': mark_safe(buffer.getvalue().decode())})
+    return render(request, 'infra/device_card.html', {'device': device, 'qr_svg': qr_svg(target)})
 
 
 TIMELINE_LIMIT = 50
@@ -310,6 +314,17 @@ def rack_detail(request, pk):
                 if row[face] and row[face]['device']:
                     row[face]['state'] = worst_state(row[face]['device'])
     return render(request, 'infra/rack.html', {'rack': rack, 'rows': rows, 'usage': rack_usage(rack)})
+
+
+@login_required
+@permission_required(('infra.view_device', 'infra.view_rack'), raise_exception=True)
+@require_safe
+def rack_labels(request, pk):
+    rack = get_object_or_404(Rack, pk=pk)
+    labels = [{'device': device,
+               'qr_svg': qr_svg(request.build_absolute_uri(reverse('device', args=[device.pk])))}
+              for device in rack.device_set.order_by('start_u', 'name')]
+    return render(request, 'infra/rack_labels.html', {'rack': rack, 'labels': labels})
 
 
 def assistant_turn_summary(context):

@@ -6,6 +6,7 @@
 <div class="page-head">
   <div><h1>{{ rack }}</h1><p class="meta"><span>{{ rack.units }}U</span><span>Rack ID <code>#{{ rack.pk }}</code></span></p></div>
   <div class="actions">
+    <a class="button" href="{% url 'rack_labels' rack.pk %}">{% include 'infra/_icon.html' with name='copy' %}Print labels</a>
     {% if perms.infra.change_rack %}<a class="button" href="{% url 'rack_edit' rack.pk %}">{% include 'infra/_icon.html' with name='edit' %}Edit rack</a>{% endif %}
     {% if perms.infra.add_device %}<a class="button primary" href="{% url 'device_add' %}?rack={{ rack.pk }}">{% include 'infra/_icon.html' with name='plus' %}Add device here</a>{% endif %}
   </div>

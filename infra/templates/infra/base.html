@@ -28,7 +28,7 @@
       <ul>
         <li><a href="{% url 'dashboard' %}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='overview' %}Overview</a></li>
         {% if perms.infra.view_device %}<li><a href="{% url 'device_list' %}"{% if current in 'device_list device device_add device_edit device_card device_timeline device_connections' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='device' %}Devices</a></li>{% endif %}
-        {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"{% if current in 'rack_list rack rack_add rack_edit' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='rack' %}Racks</a></li>{% endif %}
+        {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"{% if current in 'rack_list rack rack_add rack_edit rack_labels' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='rack' %}Racks</a></li>{% endif %}
         {% if perms.infra.view_subnet and perms.infra.view_device %}<li><a href="{% url 'subnets' %}"{% if current in 'subnets subnet_add subnet_edit subnet_delete vlan_add vlan_edit vlan_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='network' %}Networks</a></li>{% endif %}
         {% if perms.infra.view_service and perms.infra.view_device %}<li><a href="{% url 'availability' %}"{% if current == 'availability' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='pulse' %}Availability</a></li>{% endif %}
       </ul>

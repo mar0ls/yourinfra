@@ -1,0 +1,21 @@
+{% extends 'infra/base.html' %}
+{% block title %}Labels for {{ rack }} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'rack_list' %}">Racks</a><span aria-hidden="true">/</span><a href="{% url 'rack' rack.pk %}">{{ rack.name }}</a><span aria-hidden="true">/</span><span>Labels</span></nav>
+<div class="page-head">
+  <div><h1>Labels for {{ rack }}</h1><p class="subtitle">One per device; the QR code opens its page.</p></div>
+  <div class="actions"><button type="button" class="button primary" data-print>{% include 'infra/_icon.html' with name='download' %}Print</button><a class="button ghost" href="{% url 'rack' rack.pk %}">Back to rack</a></div>
+</div>
+{% if labels %}
+<ul class="labels">
+  {% for label in labels %}
+  <li class="label">
+    <div class="label-text"><strong>{{ label.device.name }}</strong><code>{{ label.device.asset_id }}</code><span>{% if label.device.start_u %}U{{ label.device.start_u }} · {{ label.device.height_u }}U{% endif %}</span></div>
+    <div class="label-qr" role="img" aria-label="QR code for {{ label.device.name }}">{{ label.qr_svg }}</div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty"><p>This rack has no devices yet.</p><a class="button" href="{% url 'rack' rack.pk %}">Back to the rack</a></div>
+{% endif %}
+{% endblock %}

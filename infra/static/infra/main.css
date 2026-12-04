@@ -428,11 +428,25 @@ input[type=file] { margin-bottom: var(--space-3); }
   .stats a { padding: var(--space-3); }
 }
 
+/* Rack labels */
+.labels { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-small); break-inside: avoid; }
+.label-text { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.label-text code { font-size: .8125rem; }
+.label-text span { color: var(--muted); font-size: .8125rem; }
+.label-qr { flex: none; background: #fff; padding: var(--space-1); border-radius: var(--radius-small); }
+.label-qr svg { display: block; width: 5rem; height: 5rem; }
+@media (max-width: 44rem) { .labels { grid-template-columns: minmax(0, 1fr); } }
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+@page { margin: 10mm; }
 
 @media print {
   .topbar, .sidebar, .scrim, .breadcrumbs, .page-head, .tabs, .assistant-dock { display: none !important; }
   :root { color-scheme: light; }
   .app > main { margin: 0; padding: 0; }
   .panel { box-shadow: none; }
+  .labels { gap: 8mm; }
+  .label { border: 1px dashed #777; }
 }

@@ -41,6 +41,7 @@ urlpatterns = [
     path('racks/', inventory_views.rack_list, name='rack_list'),
     path('racks/add/', inventory_views.rack_create, name='rack_add'),
     path('racks/<int:pk>/', views.rack_detail, name='rack'),
+    path('racks/<int:pk>/labels/', views.rack_labels, name='rack_labels'),
     path('racks/<int:pk>/edit/', inventory_views.rack_edit, name='rack_edit'),
     path('assistant/', views.assistant, name='assistant'),
     path('assistant/apply/', views.apply_move, name='apply_move'),
