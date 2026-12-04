@@ -259,6 +259,12 @@ input[type=file] { margin-bottom: var(--space-3); }
 .csv-columns code { white-space: nowrap; }
 .import-row p { margin: 0; }
 
+/* Accounts and audit */
+.permission-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--space-4) var(--space-5); margin-block: var(--space-3); }
+.permission-group { margin: 0; padding: 0; border: 0; }
+.permission-group legend { margin-bottom: var(--space-1); font-weight: 700; font-size: .875rem; }
+.permission-group .check { min-height: 40px; font-weight: 400; font-size: .875rem; }
+
 /* Device page */
 .properties { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-4) var(--space-5); margin: 0; }
 .properties dt { color: var(--muted); font-size: .8125rem; }

@@ -1,0 +1,45 @@
+{% extends 'infra/base.html' %}
+{% block title %}Accounts · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><h1>Accounts</h1><p class="subtitle">Who can sign in, and what they may change.</p></div>
+  {% if perms.auth.add_user %}<div class="actions"><a class="button primary" href="{% url 'account_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add account</a></div>{% endif %}
+</div>
+<form class="panel filters" method="get">
+  <div class="input-row">
+    <div class="search-field">{% include 'infra/_icon.html' with name='search' %}<label for="q" class="visually-hidden">Search accounts</label><input type="search" id="q" name="q" value="{{ query }}" maxlength="120" placeholder="Name, username or e-mail"></div>
+    <button class="button primary">Search</button>
+  </div>
+</form>
+<section class="panel flush" aria-labelledby="account-list">
+  <h2 id="account-list" class="table-title">{{ page.paginator.count }} account{{ page.paginator.count|pluralize }}</h2>
+  {% if page.object_list %}
+  <table class="data cards">
+    <thead><tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Status</th><th scope="col">Permissions</th><th scope="col">Last sign-in</th>{% if perms.auth.change_user or perms.auth.delete_user %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for account in page.object_list %}
+    <tr>
+      <td class="primary-cell">{% if account.editable and perms.auth.change_user %}<a class="row-title" href="{% url 'account_edit' account.pk %}">{{ account.get_username }}</a>{% else %}<span class="row-title">{{ account.get_username }}</span>{% endif %}</td>
+      <td data-label="Name"{% if not account.get_full_name %} class="is-empty"{% endif %}>{{ account.get_full_name|default:'—' }}</td>
+      <td data-label="E-mail"{% if not account.email %} class="is-empty"{% endif %}>{% if account.email %}<a href="mailto:{{ account.email }}">{{ account.email }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td data-label="Status">{% if account.is_active %}<span class="tag tag-accent">Active</span>{% else %}<span class="tag tag-warning">Disabled</span>{% endif %} {% if account.is_superuser %}<span class="tag">Administrator</span>{% elif account.is_staff %}<span class="tag">Administration</span>{% endif %}</td>
+      <td data-label="Permissions">{% if account.is_superuser %}All{% else %}{{ account.infra_permissions }}{% endif %}</td>
+      <td data-label="Last sign-in"{% if not account.last_login %} class="is-empty"{% endif %}>{% if account.last_login %}<time datetime="{{ account.last_login|date:'c' }}">{{ account.last_login|date:'Y-m-d H:i' }}</time>{% else %}<span class="muted">Never</span>{% endif %}</td>
+      {% if perms.auth.change_user or perms.auth.delete_user %}<td class="action-cell">{% if account.editable and perms.auth.change_user %}<a class="button ghost" href="{% url 'account_edit' account.pk %}" aria-label="Edit {{ account.get_username }}">{% include 'infra/_icon.html' with name='edit' %}<span>Edit</span></a>{% endif %}{% if account.removable and perms.auth.delete_user %}<a class="button ghost" href="{% url 'account_delete' account.pk %}" aria-label="Remove {{ account.get_username }}">{% include 'infra/_icon.html' with name='trash' %}<span>Remove</span></a>{% endif %}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if page.paginator.num_pages > 1 %}
+  <nav class="pager" aria-label="Pages">
+    {% if page.has_previous %}<a class="button" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page.previous_page_number }}">← Previous</a>{% endif %}
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="button" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page.next_page_number }}">Next →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="empty"><p>No accounts match this search.</p>{% if perms.auth.add_user %}<a class="button primary" href="{% url 'account_add' %}">Add an account</a>{% endif %}</div>
+  {% endif %}
+</section>
+<p class="muted">API tokens keep the permissions of their account and are managed in {% if user.is_staff %}<a href="{% url 'admin:infra_apitoken_changelist' %}">Django administration</a>{% else %}Django administration{% endif %}.</p>
+{% endblock %}

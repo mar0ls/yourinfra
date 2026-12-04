@@ -1,0 +1,12 @@
+{% extends 'infra/base.html' %}
+{% block title %}{{ title }} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'accounts' %}">Accounts</a></nav>
+<section class="panel message-page">
+  <h1>{{ title }}</h1>
+  {% if conflict %}<p class="alert alert-danger" role="alert">{{ conflict }}</p>{% endif %}
+  <p class="muted">On {{ account.get_username }}</p>
+  {% if warning %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ warning }}</span></p>{% endif %}
+  <form method="post" class="actions">{% csrf_token %}<input type="hidden" name="state" value="{{ state }}"><button class="button danger">{{ submit }}</button><a class="button ghost" href="{% url 'accounts' %}">Cancel</a></form>
+</section>
+{% endblock %}

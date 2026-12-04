@@ -36,6 +36,8 @@
       <ul>
         {% if perms.infra.view_device %}<li><a href="{% url 'assistant' %}"{% if current == 'assistant' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='chat' %}Assistant</a></li>{% endif %}
         {% if perms.infra.add_device and perms.infra.add_address %}<li><a href="{% url 'import_csv' %}"{% if current == 'import_csv' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='upload' %}CSV import</a></li>{% endif %}
+        {% if perms.auth.view_user %}<li><a href="{% url 'accounts' %}"{% if current in 'accounts account_add account_edit account_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='people' %}Accounts</a></li>{% endif %}
+        {% if perms.infra.view_auditentry %}<li><a href="{% url 'audit_log' %}"{% if current == 'audit_log' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='history' %}Audit log</a></li>{% endif %}
         {% if user.is_staff %}<li><a href="{% url 'admin:index' %}">{% include 'infra/_icon.html' with name='settings' %}Administration</a></li>{% endif %}
       </ul>
     </nav>

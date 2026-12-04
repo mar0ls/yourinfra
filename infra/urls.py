@@ -3,7 +3,8 @@ from django.contrib.auth.views import LogoutView
 from django.urls import path
 from django.views.generic import RedirectView
 
-from . import api_views, device_parts_views as parts, inventory_views, network_views as networks, views
+from . import accounts_views, api_views, audit_views, device_parts_views as parts, inventory_views
+from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView
 from .health import healthz
 
@@ -15,6 +16,11 @@ urlpatterns = [
     path('login/', ThrottledLoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('password/', PasswordChange.as_view(), name='password_change'),
+    path('accounts/', accounts_views.accounts, name='accounts'),
+    path('accounts/add/', accounts_views.account_add, name='account_add'),
+    path('accounts/<int:pk>/edit/', accounts_views.account_edit, name='account_edit'),
+    path('accounts/<int:pk>/delete/', accounts_views.account_delete, name='account_delete'),
+    path('audit/', audit_views.audit_log, name='audit_log'),
     path('', views.dashboard, name='dashboard'),
     path('availability/', views.availability, name='availability'),
     path('search/', inventory_views.search, name='search'),

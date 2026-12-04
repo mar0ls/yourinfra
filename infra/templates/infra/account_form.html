@@ -1,0 +1,41 @@
+{% extends 'infra/base.html' %}
+{% block title %}{% if creating %}Add account{% else %}Edit account{% endif %} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'accounts' %}">Accounts</a><span aria-hidden="true">/</span><span>{% if creating %}New account{% else %}{{ form.instance.get_username }}{% endif %}</span></nav>
+<div class="page-head"><h1>{% if creating %}Add account{% else %}Edit account{% endif %}</h1></div>
+{% if form.errors %}<p class="alert alert-danger" role="alert">Nothing was saved. Correct the fields marked below.</p>{% endif %}
+<form method="post" class="record-form" novalidate>
+  {% csrf_token %}
+  {% for error in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+  <section class="panel" aria-labelledby="account-details">
+    <h2 id="account-details">Account</h2>
+    <div class="form-grid">
+      {% include 'infra/_field.html' with field=form.username %}
+      {% include 'infra/_field.html' with field=form.first_name %}
+      {% include 'infra/_field.html' with field=form.last_name %}
+      {% include 'infra/_field.html' with field=form.email %}
+      {% include 'infra/_field.html' with field=form.is_active %}
+      {% if form.is_staff %}{% include 'infra/_field.html' with field=form.is_staff %}{% endif %}
+      {% if form.is_superuser %}{% include 'infra/_field.html' with field=form.is_superuser %}{% endif %}
+    </div>
+    <div class="form-grid">
+      {% include 'infra/_field.html' with field=form.password1 %}
+      {% include 'infra/_field.html' with field=form.password2 %}
+    </div>
+    <p class="muted">{% if creating %}A password is required; the account holder can change it after signing in.{% else %}Leave both password fields blank to keep the current password.{% endif %}</p>
+  </section>
+  <section class="panel" aria-labelledby="account-permissions">
+    <h2 id="account-permissions">Permissions</h2>
+    {% for error in form.permissions.errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+    <div class="permission-groups">
+      {% for group in permission_groups %}
+      <fieldset class="permission-group"><legend>{{ group.label }}</legend>
+        {% for permission in group.permissions %}<label class="check"><input type="checkbox" name="{{ form.permissions.html_name }}" value="{{ permission.pk }}"{% if permission.pk|stringformat:"d" in selected_ids %} checked{% endif %}> {{ permission.name }}</label>{% endfor %}
+      </fieldset>
+      {% endfor %}
+    </div>
+    <p class="muted">Administrator access and Django administration are reserved for administrators. API tokens are managed in Django administration.</p>
+  </section>
+  <div class="form-actions"><button class="button primary">{% if creating %}Add account{% else %}Save changes{% endif %}</button><a class="button ghost" href="{% url 'accounts' %}">Cancel</a></div>
+</form>
+{% endblock %}
