@@ -7,19 +7,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from .changes import note_change
 from .forms import PortForm, ServiceForm, port_link, port_peer, port_token, service_token
-from .models import Change, Device, NetworkPort, Service
+from .models import Device, NetworkPort, Service
 
 PORT_VIEW = ('infra.view_device', 'infra.view_networkport', 'infra.view_networklink')
 SERVICE_VIEW = ('infra.view_device', 'infra.view_service')
 CONCURRENT = 'Nothing was saved because of a concurrent change. Try again.'
 CHANGED = 'This record changed after you opened the form. Nothing was saved.'
-
-
-def note_change(device_ids, user, summary):
-    # The timeline is visible with view_device alone, so it names no ports, neighbours or services.
-    for device_id in set(device_ids):
-        Change.objects.create(device_id=device_id, actor=user, before='—', after=summary)
 
 
 def port_rights(user):

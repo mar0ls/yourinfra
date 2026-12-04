@@ -119,6 +119,7 @@ class NetworkPort(models.Model):
     name = models.CharField('Port name', max_length=80)
     vlan = models.ForeignKey('Vlan', null=True, blank=True, on_delete=models.PROTECT,
                              related_name='ports', verbose_name='Access VLAN')
+    revision = models.PositiveIntegerField(default=0, editable=False)
 
     class Meta:
         ordering = ['name', 'pk']
@@ -128,6 +129,14 @@ class NetworkPort(models.Model):
 
     def __str__(self):
         return f'{self.device} / {self.name}'
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            current = NetworkPort.objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+            if current and current.revision != self.revision:
+                raise ValidationError('The network port has changed since it was last read.')
+            self.revision += 1
+            super().save(*args, **kwargs)
 
 
 class NetworkLink(models.Model):
@@ -165,6 +174,7 @@ class NetworkLink(models.Model):
 class Vlan(models.Model):
     id = models.PositiveSmallIntegerField('VLAN number', primary_key=True)
     name = models.CharField('Name', max_length=80, blank=True)
+    revision = models.PositiveIntegerField(default=0, editable=False)
 
     class Meta:
         ordering = ['id']
@@ -176,8 +186,14 @@ class Vlan(models.Model):
             raise ValidationError({'id': 'The VLAN number must be between 1 and 4094.'})
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            if not self._state.adding:
+                current = Vlan.objects.select_for_update().filter(pk=self.pk).first()
+                if current and current.revision != self.revision:
+                    raise ValidationError('The VLAN has changed since it was last read.')
+            self.full_clean()
+            self.revision += 1
+            super().save(*args, **kwargs)
 
     def __str__(self):
         return f'VLAN {self.id} ({self.name})' if self.name else f'VLAN {self.id}'

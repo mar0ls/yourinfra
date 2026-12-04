@@ -1,17 +1,22 @@
 import json
 
 from django.core.exceptions import ValidationError
-from django.http import JsonResponse
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .api_auth import api_login_required, api_permission_required, paginate
+from .changes import note_change
 from .duplicates import other_holders
-from .forms import PLACEMENT_FIELDS
-from .models import Address, Change, Device, Rack, Service, Subnet
+from .forms import PLACEMENT_FIELDS, port_link
+from .models import Address, Change, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan
 
 DEVICE_WRITABLE_FIELDS = {'name', 'vendor', 'model', 'serial', 'service_tag', 'location',
                           'rack', 'start_u', 'height_u', 'face', 'management_url', 'warranty_until'}
+PORT_VIEW = ('infra.view_device', 'infra.view_networkport', 'infra.view_networklink')
+VLAN_VIEW = ('infra.view_device', 'infra.view_subnet', 'infra.view_vlan')
 # The API returns these as null when empty, so it accepts null back and stores an empty string.
 NULL_MEANS_EMPTY = {'management_url', 'mac'}
 MAX_SMALL_INT = 2 ** 15 - 1
@@ -36,6 +41,10 @@ def _is_int(value, maximum=MAX_BIG_INT):
     return type(value) is int and 0 <= value <= maximum  # bool is a subclass of int, so no isinstance
 
 
+def _is_vlan_id(value):
+    return _is_int(value, 4094) and value >= 1
+
+
 FIELD_CHECKS = {
     **dict.fromkeys(('asset_id', 'name', 'vendor', 'model', 'serial', 'service_tag', 'location', 'face'), _is_text),
     **dict.fromkeys(('management_url', 'warranty_until', 'ip', 'mac', 'role'), _is_text_or_null),
@@ -44,6 +53,10 @@ FIELD_CHECKS = {
     'height_u': lambda value: _is_int(value, MAX_SMALL_INT),
     'revision': _is_int,
     'allow_duplicate_ip': lambda value: type(value) is bool,
+    'vlan': lambda value: value is None or _is_int(value),
+    'port_a': _is_int,
+    'port_b': _is_int,
+    'id': _is_vlan_id,
 }
 
 
@@ -75,6 +88,9 @@ def api_index(request):
             'racks': '/api/v1/racks/',
             'services': '/api/v1/services/',
             'subnets': '/api/v1/subnets/',
+            'ports': '/api/v1/ports/',
+            'links': '/api/v1/links/',
+            'vlans': '/api/v1/vlans/',
         },
     })
 
@@ -147,8 +163,8 @@ def device_list(request):
         return error
     if not payload.get('asset_id'):
         return JsonResponse({'detail': 'The asset_id field is required.'}, status=400)
-    if payload['asset_id'].endswith('/addresses'):
-        return JsonResponse({'detail': 'An asset ID cannot end with "/addresses".'}, status=400)
+    if payload['asset_id'].endswith(('/addresses', '/ports')):
+        return JsonResponse({'detail': 'An asset ID cannot end with "/addresses" or "/ports".'}, status=400)
     if Device.objects.filter(asset_id=payload['asset_id']).exists():
         return JsonResponse({'detail': 'A device with this asset ID already exists.'}, status=409)
     if payload.get('rack') is not None and not Rack.objects.filter(pk=payload['rack']).exists():
@@ -325,3 +341,340 @@ def subnet_detail(request, pk):
     if not subnet:
         return JsonResponse({'detail': 'Network not found.'}, status=404)
     return JsonResponse(serialize_subnet(subnet))
+
+
+def serialize_vlan(vlan):
+    return {'id': vlan.pk, 'name': vlan.name, 'revision': vlan.revision}
+
+
+def _link_peer(link, port):
+    return link.port_b if link.port_a_id == port.pk else link.port_a
+
+
+def serialize_port(port):
+    link = port_link(port)
+    peer = _link_peer(link, port) if link else None
+    return {
+        'id': port.pk,
+        'device': port.device_id,
+        'asset_id': port.device.asset_id,
+        'name': port.name,
+        'vlan': port.vlan_id,
+        'revision': port.revision,
+        'link': None if peer is None else {
+            'id': link.pk,
+            'peer_port': peer.pk,
+            'peer_name': peer.name,
+            'peer_device': peer.device_id,
+            'peer_asset_id': peer.device.asset_id,
+        },
+    }
+
+
+def _link_end(port):
+    return {'id': port.pk, 'name': port.name, 'device': port.device_id,
+            'asset_id': port.device.asset_id, 'revision': port.revision}
+
+
+def serialize_link(link):
+    return {'id': link.pk, 'port_a': _link_end(link.port_a), 'port_b': _link_end(link.port_b)}
+
+
+def _port_name_error(device, name, exclude_pk=None):
+    if not name:
+        return 'The port name cannot be empty.'
+    if len(name) > 80:
+        return 'The port name is too long.'
+    query = NetworkPort.objects.filter(device=device, name__iexact=name)
+    if exclude_pk is not None:
+        query = query.exclude(pk=exclude_pk)
+    if query.exists():
+        return 'This device already has a port with that name.'
+    return None
+
+
+def _vlan_for(value):
+    return None if value is None else Vlan.objects.filter(pk=value).first()
+
+
+def _vlan_error(value):
+    if value is not None and _vlan_for(value) is None:
+        return JsonResponse({'detail': 'The selected VLAN does not exist.'}, status=400)
+    return None
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+@api_login_required
+def device_ports(request, asset_id):
+    if not request.user.has_perms(PORT_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    device = Device.objects.filter(asset_id=asset_id).first()
+    if not device:
+        return JsonResponse({'detail': 'Device not found.'}, status=404)
+    if request.method == 'GET':
+        ports = NetworkPort.objects.filter(device=device).select_related('device', 'vlan').order_by('name', 'pk')
+        vlan = request.GET.get('vlan', '')
+        if vlan:
+            if not vlan.isdecimal():
+                return JsonResponse({'detail': 'The vlan filter must be a number.'}, status=400)
+            ports = ports.filter(vlan_id=int(vlan))
+        return JsonResponse(paginate(request, ports, serialize_port))
+
+    if not request.user.has_perm('infra.add_networkport'):
+        return JsonResponse({'detail': 'The token has no permission to add ports.'}, status=403)
+    payload, error = _parse_json_object(request)
+    if error:
+        return error
+    unknown = set(payload) - {'name', 'vlan'}
+    if unknown:
+        return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
+    if 'name' not in payload:
+        return JsonResponse({'detail': 'The name field is required.'}, status=400)
+    payload, error = _check_values(payload)
+    if error:
+        return error
+    name = payload['name'].strip()
+    error = _port_name_error(device, name)
+    if error:
+        return JsonResponse({'detail': error}, status=400)
+    error = _vlan_error(payload.get('vlan'))
+    if error:
+        return error
+    port = NetworkPort(device=device, name=name, vlan=_vlan_for(payload.get('vlan')))
+    try:
+        with transaction.atomic():
+            port.save()
+            note_change([device.pk], request.user, 'Network port added through the API')
+    except ValidationError as exc:
+        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+    except IntegrityError:
+        return JsonResponse({'detail': 'The port could not be saved because of a concurrent change.'}, status=409)
+    return JsonResponse(serialize_port(port), status=201)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'PATCH', 'DELETE'])
+@api_login_required
+def port_detail(request, pk):
+    if not request.user.has_perms(PORT_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'PATCH' and not request.user.has_perm('infra.change_networkport'):
+        return JsonResponse({'detail': 'The token has no permission to change ports.'}, status=403)
+    if request.method == 'DELETE' and not request.user.has_perm('infra.delete_networkport'):
+        return JsonResponse({'detail': 'The token has no permission to remove ports.'}, status=403)
+    port = NetworkPort.objects.select_related('device', 'vlan').filter(pk=pk).first()
+    if not port:
+        return JsonResponse({'detail': 'Port not found.'}, status=404)
+    if request.method == 'GET':
+        return JsonResponse(serialize_port(port))
+
+    if request.method == 'DELETE':
+        try:
+            with transaction.atomic():
+                port = NetworkPort.objects.select_for_update().select_related('device').get(pk=port.pk)
+                link = port_link(port)
+                peer = _link_peer(link, port) if link else None
+                if peer and not request.user.has_perm('infra.delete_networklink'):
+                    return JsonResponse({'detail': 'The token has no permission to remove the cable.'}, status=403)
+                affected = [port.device_id] + ([peer.device_id] if peer else [])
+                if link:
+                    link.delete()
+                port.delete()
+                if affected:
+                    note_change(affected, request.user, 'Network port removed through the API')
+        except NetworkPort.DoesNotExist:
+            return JsonResponse({'detail': 'Port not found.'}, status=404)
+        except IntegrityError:
+            return JsonResponse({'detail': 'The port could not be removed because of a concurrent change.'},
+                                status=409)
+        return HttpResponse(status=204)
+
+    payload, error = _parse_json_object(request)
+    if error:
+        return error
+    unknown = set(payload) - {'name', 'vlan', 'revision'}
+    if unknown:
+        return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
+    if 'revision' not in payload:
+        return JsonResponse({'detail': 'The revision field from the last read of this port is required.'}, status=400)
+    payload, error = _check_values(payload)
+    if error:
+        return error
+    fields = {key: value for key, value in payload.items() if key != 'revision'}
+    if not fields:
+        return JsonResponse({'detail': 'No fields to change.'}, status=400)
+    if 'name' in fields:
+        name = fields['name'].strip()
+        error = _port_name_error(port.device, name, exclude_pk=port.pk)
+        if error:
+            return JsonResponse({'detail': error}, status=400)
+        fields['name'] = name
+    if 'vlan' in fields:
+        error = _vlan_error(fields['vlan'])
+        if error:
+            return error
+    port.revision = payload['revision']
+    for key, value in fields.items():
+        setattr(port, 'vlan_id' if key == 'vlan' else key, value)
+    try:
+        with transaction.atomic():
+            port.save()
+            note_change([port.device_id], request.user, 'Network port changed through the API')
+    except ValidationError as exc:
+        messages = list(exc.messages)
+        status = 409 if any('has changed since' in message for message in messages) else 400
+        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+    except IntegrityError:
+        return JsonResponse({'detail': 'The port could not be saved because of a concurrent change.'}, status=409)
+    return JsonResponse(serialize_port(port))
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+@api_login_required
+def link_list(request):
+    if not request.user.has_perms(PORT_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'GET':
+        links = NetworkLink.objects.select_related('port_a__device', 'port_b__device').order_by('pk')
+        return JsonResponse(paginate(request, links, serialize_link))
+
+    if not request.user.has_perm('infra.add_networklink'):
+        return JsonResponse({'detail': 'The token has no permission to add cables.'}, status=403)
+    payload, error = _parse_json_object(request)
+    if error:
+        return error
+    unknown = set(payload) - {'port_a', 'port_b'}
+    if unknown:
+        return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
+    if 'port_a' not in payload or 'port_b' not in payload:
+        return JsonResponse({'detail': 'The port_a and port_b fields are required.'}, status=400)
+    payload, error = _check_values(payload)
+    if error:
+        return error
+    ends = {}
+    for key in ('port_a', 'port_b'):
+        end = NetworkPort.objects.select_related('device').filter(pk=payload[key]).first()
+        if end is None:
+            return JsonResponse({'detail': 'The selected port does not exist.'}, status=400)
+        ends[key] = end
+    link = NetworkLink(port_a=ends['port_a'], port_b=ends['port_b'])
+    try:
+        with transaction.atomic():
+            link.save()
+            note_change([ends['port_a'].device_id, ends['port_b'].device_id],
+                        request.user, 'Cable added through the API')
+    except ValidationError as exc:
+        messages = list(exc.messages)
+        status = 409 if any('already has a recorded link' in message for message in messages) else 400
+        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+    except IntegrityError:
+        return JsonResponse({'detail': 'The cable could not be saved because of a concurrent change.'}, status=409)
+    return JsonResponse(serialize_link(link), status=201)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'DELETE'])
+@api_login_required
+def link_detail(request, pk):
+    if not request.user.has_perms(PORT_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'DELETE' and not request.user.has_perm('infra.delete_networklink'):
+        return JsonResponse({'detail': 'The token has no permission to remove cables.'}, status=403)
+    link = NetworkLink.objects.select_related('port_a__device', 'port_b__device').filter(pk=pk).first()
+    if not link:
+        return JsonResponse({'detail': 'Cable not found.'}, status=404)
+    if request.method == 'GET':
+        return JsonResponse(serialize_link(link))
+    affected = [link.port_a.device_id, link.port_b.device_id]
+    try:
+        with transaction.atomic():
+            link.delete()
+            note_change(affected, request.user, 'Cable removed through the API')
+    except IntegrityError:
+        return JsonResponse({'detail': 'The cable could not be removed because of a concurrent change.'}, status=409)
+    return HttpResponse(status=204)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+@api_login_required
+def vlan_list(request):
+    if not request.user.has_perms(VLAN_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'GET':
+        return JsonResponse(paginate(request, Vlan.objects.all().order_by('id'), serialize_vlan))
+
+    if not request.user.has_perm('infra.add_vlan'):
+        return JsonResponse({'detail': 'The token has no permission to add VLANs.'}, status=403)
+    payload, error = _parse_json_object(request)
+    if error:
+        return error
+    unknown = set(payload) - {'id', 'name'}
+    if unknown:
+        return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
+    if 'id' not in payload:
+        return JsonResponse({'detail': 'The id field is required.'}, status=400)
+    payload, error = _check_values(payload)
+    if error:
+        return error
+    if Vlan.objects.filter(pk=payload['id']).exists():
+        return JsonResponse({'detail': f'VLAN {payload["id"]} already exists.'}, status=409)
+    vlan = Vlan(id=payload['id'], name=payload.get('name', '').strip())
+    try:
+        vlan.save()
+    except ValidationError as exc:
+        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+    except IntegrityError:
+        return JsonResponse({'detail': 'The VLAN could not be saved because of a concurrent change.'}, status=409)
+    return JsonResponse(serialize_vlan(vlan), status=201)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'PATCH', 'DELETE'])
+@api_login_required
+def vlan_detail(request, pk):
+    if not request.user.has_perms(VLAN_VIEW):
+        return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+    if request.method == 'PATCH' and not request.user.has_perm('infra.change_vlan'):
+        return JsonResponse({'detail': 'The token has no permission to change VLANs.'}, status=403)
+    if request.method == 'DELETE' and not request.user.has_perm('infra.delete_vlan'):
+        return JsonResponse({'detail': 'The token has no permission to remove VLANs.'}, status=403)
+    vlan = Vlan.objects.filter(pk=pk).first()
+    if not vlan:
+        return JsonResponse({'detail': 'VLAN not found.'}, status=404)
+    if request.method == 'GET':
+        return JsonResponse(serialize_vlan(vlan))
+
+    if request.method == 'DELETE':
+        try:
+            vlan.delete()
+        except ProtectedError:
+            return JsonResponse({'detail': 'This VLAN is in use, so it was not removed.'}, status=409)
+        return HttpResponse(status=204)
+
+    payload, error = _parse_json_object(request)
+    if error:
+        return error
+    unknown = set(payload) - {'name', 'revision'}
+    if unknown:
+        return JsonResponse({'detail': f'Unknown fields: {", ".join(sorted(unknown))}.'}, status=400)
+    if 'revision' not in payload:
+        return JsonResponse({'detail': 'The revision field from the last read of this VLAN is required.'}, status=400)
+    payload, error = _check_values(payload)
+    if error:
+        return error
+    if 'name' not in payload:
+        return JsonResponse({'detail': 'No fields to change.'}, status=400)
+    vlan.revision = payload['revision']
+    vlan.name = payload['name'].strip()
+    try:
+        vlan.save()
+    except ValidationError as exc:
+        messages = list(exc.messages)
+        status = 409 if any('has changed since' in message for message in messages) else 400
+        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+    except IntegrityError:
+        return JsonResponse({'detail': 'The VLAN could not be saved because of a concurrent change.'}, status=409)
+    return JsonResponse(serialize_vlan(vlan))
