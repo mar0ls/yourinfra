@@ -1,0 +1,172 @@
+import csv
+import io
+import json
+import sqlite3
+import stat
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
+
+from infra.importer import apply_csv, parse_csv, plan_csv
+from infra.models import (Address, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan)
+
+
+def run(command, **options):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    call_command(command, stdout=stdout, stderr=stderr, **options)
+    return stdout.getvalue(), stderr.getvalue()
+
+
+class ExportInventory(TestCase):
+    def setUp(self):
+        self.rack = Rack.objects.create(name='A', location='Lab', units=12)
+        self.vlan = Vlan.objects.create(id=10, name='Lab')
+        self.subnet = Subnet.objects.create(cidr='192.0.2.0/24', vlan=self.vlan)
+        self.first = Device.objects.create(asset_id='LAB-01', name='Server', rack=self.rack,
+                                           start_u=1, height_u=2, notes='Runs the lab')
+        self.first.addresses.create(ip='192.0.2.10', role='management')
+        self.second = Device.objects.create(asset_id='LAB-02', name='Switch')
+        self.second.addresses.create(ip='192.0.2.20')
+        a = NetworkPort.objects.create(device=self.first, name='eno1', vlan=self.vlan)
+        b = NetworkPort.objects.create(device=self.second, name='Gi0/1')
+        NetworkLink.objects.create(port_a=a, port_b=b)
+        Service.objects.create(device=self.first, name='Web', uptime_id=7, interval=30)
+
+    def test_json_export_contains_the_inventory_and_no_accounts(self):
+        payload, errors = run('export_inventory')
+        document = json.loads(payload)
+        self.assertEqual(document['format'], 'yourinfra-inventory')
+        self.assertEqual(document['version'], 1)
+        self.assertEqual([rack['name'] for rack in document['racks']], ['A'])
+        self.assertEqual([vlan['id'] for vlan in document['vlans']], [10])
+        self.assertEqual([subnet['cidr'] for subnet in document['subnets']], ['192.0.2.0/24'])
+        self.assertEqual([device['asset_id'] for device in document['devices']], ['LAB-01', 'LAB-02'])
+        server = document['devices'][0]
+        self.assertEqual(server['rack'], {'name': 'A', 'location': 'Lab'})
+        self.assertEqual(server['addresses'][0]['ip'], '192.0.2.10')
+        self.assertEqual(server['ports'][0]['name'], 'eno1')
+        self.assertEqual(server['services'][0]['name'], 'Web')
+        self.assertEqual(document['links'], [{'a': {'asset_id': 'LAB-01', 'port': 'eno1'},
+                                              'b': {'asset_id': 'LAB-02', 'port': 'Gi0/1'}}])
+        self.assertNotIn('users', document)
+        self.assertNotIn('tokens', document)
+        self.assertIn('Wrote 2 device(s)', errors)
+
+    def test_csv_export_round_trips_through_the_importer(self):
+        payload, errors = run('export_inventory', format='csv')
+        rows = list(csv.reader(io.StringIO(payload)))
+        self.assertEqual(rows[0], ['asset_id', 'name', 'vendor', 'model', 'serial', 'service_tag',
+                                   'location', 'ip', 'role'])
+        self.assertEqual(len(rows), 3)
+        self.assertIn('Wrote 2 device(s)', errors)
+
+        NetworkLink.objects.all().delete()
+        NetworkPort.objects.all().delete()
+        Service.objects.all().delete()
+        Address.objects.all().delete()
+        Device.objects.all().delete()
+        Subnet.objects.all().delete()
+        Vlan.objects.all().delete()
+        Rack.objects.all().delete()
+        imported = parse_csv(io.BytesIO(payload.encode()))
+        plan = plan_csv(imported)
+        apply_csv(imported, plan)
+        self.assertEqual(Device.objects.count(), 2)
+        self.assertEqual(sorted(Device.objects.values_list('asset_id', flat=True)), ['LAB-01', 'LAB-02'])
+        self.assertEqual(Address.objects.get(device__asset_id='LAB-01').ip, '192.0.2.10')
+
+    def test_csv_export_warns_about_what_it_cannot_carry(self):
+        self.first.serial = 'SHARED'
+        self.first.save()
+        self.second.serial = 'SHARED'
+        self.second.save()
+        self.first.addresses.create(ip='192.0.2.11')
+        Device.objects.create(asset_id='MAC-01', name='MAC only').addresses.create(mac='aa:bb:cc:dd:ee:ff')
+        _, errors = run('export_inventory', format='csv')
+        self.assertIn('shared by several devices', errors)
+        self.assertIn('more than one IP', errors)
+        self.assertIn('only MAC addresses', errors)
+
+    def test_csv_export_warns_when_the_importer_limits_are_exceeded(self):
+        Device.objects.bulk_create([
+            Device(asset_id=f'BULK-{index:03d}', name='X' * 120, vendor='V' * 80, model='M' * 80,
+                   serial='S' * 100, service_tag='T' * 80, location='L' * 160)
+            for index in range(200)
+        ])
+        _, errors = run('export_inventory', format='csv')
+        self.assertIn('at most 200 rows', errors)
+        self.assertIn('64 KiB', errors)
+
+    def test_export_refuses_to_replace_a_file_without_force(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'inventory.json'
+            run('export_inventory', output=str(path))
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['version'], 1)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            with self.assertRaisesMessage(CommandError, 'already exists'):
+                run('export_inventory', output=str(path))
+            run('export_inventory', output=str(path), force=True)
+            self.assertEqual(list(Path(folder).glob('*.tmp')), [])
+
+    def test_export_replaces_a_symlink_instead_of_writing_through_it(self):
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / 'target.txt'
+            target.write_text('keep me', encoding='utf-8')
+            link = Path(folder) / 'inventory.json'
+            link.symlink_to(target)
+            run('export_inventory', output=str(link), force=True)
+            self.assertEqual(target.read_text(encoding='utf-8'), 'keep me')
+            self.assertFalse(link.is_symlink())
+            self.assertEqual(json.loads(link.read_text(encoding='utf-8'))['version'], 1)
+
+
+@skipUnless(connection.vendor == 'sqlite', 'backup_db copies SQLite; PostgreSQL is covered by the refusal below')
+class BackupDatabase(TransactionTestCase):
+    # The SQLite backup API waits while the source connection has an open write
+    # transaction, which is how a TestCase wraps every test.
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.path = Path(self.folder.name) / 'backup.sqlite3'
+        Device.objects.create(asset_id='LAB-01', name='Server')
+
+    def test_backup_writes_a_consistent_sqlite_file(self):
+        payload, _ = run('backup_db', destination=str(self.path))
+        self.assertIn('password hashes', payload)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        copy = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(copy.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+            count = copy.execute('SELECT COUNT(*) FROM infra_device').fetchone()[0]
+        finally:
+            copy.close()
+        self.assertEqual(count, 1)
+
+    def test_backup_needs_an_explicit_destination_for_a_memory_database(self):
+        with self.assertRaisesMessage(CommandError, 'Give a destination'):
+            run('backup_db')
+
+    def test_backup_refuses_to_replace_a_file_without_force(self):
+        self.path.write_text('old', encoding='utf-8')
+        with self.assertRaisesMessage(CommandError, 'already exists'):
+            run('backup_db', destination=str(self.path))
+        run('backup_db', destination=str(self.path), force=True)
+        copy = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(copy.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+        finally:
+            copy.close()
+
+
+class BackupOtherDatabases(TestCase):
+    def test_postgresql_is_refused_with_a_pg_dump_hint(self):
+        with patch.dict(connection.settings_dict, {'ENGINE': 'django.db.backends.postgresql'}):
+            with self.assertRaisesMessage(CommandError, 'pg_dump'):
+                run('backup_db', destination='unused.sqlite3')
