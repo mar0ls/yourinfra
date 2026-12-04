@@ -14,6 +14,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_safe
 
+from .attention import WARRANTY_SOON_DAYS, unconnected_ports
 from .duplicates import other_holders, shared_ips
 from .forms import DEVICE_FIELDS, AddressFormSet, DeviceForm, RackForm, edit_token, rack_token
 from .ipam import free_addresses, occupants_by_network
@@ -25,7 +26,6 @@ from .search import (clean_query, device_filter, exact_device_filter, exact_ip, 
 PAGE_SIZE = 50
 SEARCH_LIMIT = 8
 FREE_CHOICES = 8  # enough for every address row added in one go
-WARRANTY_SOON_DAYS = 90
 SORT_OPTIONS = {
     'name': ('Name', ('name', 'pk')),
     'asset_id': ('Asset ID', ('asset_id',)),
@@ -34,10 +34,13 @@ SORT_OPTIONS = {
 WARRANTY_OPTIONS = {'expired': 'Expired', 'soon': f'Ends within {WARRANTY_SOON_DAYS} days', 'none': 'Not recorded'}
 PLACEMENT_OPTIONS = {'racked': 'In a rack', 'unracked': 'Not in a rack'}
 ADDRESS_OPTIONS = {'with_ip': 'Has an IP address', 'without_ip': 'No IP address', 'duplicate': 'Duplicate IP'}
+MISSING_OPTIONS = {'location': 'No location'}
+CABLING_OPTIONS = {'unconnected': 'Port without a cable'}
 IP_MATCH_OPTIONS = {'prefix': 'Addresses starting with the search text'}
 QUICK_FILTERS = (('All', {}), ('Not in a rack', {'placement': 'unracked'}),
                  ('Warranty expired', {'warranty': 'expired'}), ('Warranty ending', {'warranty': 'soon'}),
-                 ('Duplicate IP', {'addresses': 'duplicate'}), ('No IP', {'addresses': 'without_ip'}))
+                 ('Duplicate IP', {'addresses': 'duplicate'}), ('No IP', {'addresses': 'without_ip'}),
+                 ('No location', {'missing': 'location'}))
 
 
 def filtered_devices(request):
@@ -47,10 +50,12 @@ def filtered_devices(request):
     """
     params = request.GET
     can_view_racks = request.user.has_perm('infra.view_rack')
+    can_view_ports = request.user.has_perm('infra.view_networkport')
     filters = {'q': clean_query(params.get('q')), 'location': clean_query(params.get('location')),
                'vendor': clean_query(params.get('vendor'))}
     for key, options in (('warranty', WARRANTY_OPTIONS), ('placement', PLACEMENT_OPTIONS),
-                         ('addresses', ADDRESS_OPTIONS), ('sort', SORT_OPTIONS), ('ip_match', IP_MATCH_OPTIONS)):
+                         ('addresses', ADDRESS_OPTIONS), ('sort', SORT_OPTIONS), ('ip_match', IP_MATCH_OPTIONS),
+                         ('missing', MISSING_OPTIONS), ('cabling', CABLING_OPTIONS if can_view_ports else {})):
         filters[key] = params.get(key) if params.get(key) in options else ''
     rack = params.get('rack', '')
     filters['rack'] = rack if can_view_racks and rack.isascii() and rack.isdigit() and len(rack) < 19 else ''
@@ -83,6 +88,11 @@ def filtered_devices(request):
     elif filters['addresses']:
         with_ip = Q(pk__in=Address.objects.filter(ip__isnull=False).values('device_id'))
         devices = devices.filter(with_ip if filters['addresses'] == 'with_ip' else ~with_ip)
+    if filters['missing'] == 'location':
+        devices = devices.filter(rack__isnull=True, location='')
+    if filters['cabling'] == 'unconnected':
+        # A device with no ports is not a device with an uncabled port.
+        devices = devices.filter(pk__in=unconnected_ports().values('device_id'))
     return devices.order_by(*SORT_OPTIONS[filters['sort'] or 'name'][1]), filters
 
 
@@ -114,7 +124,10 @@ def device_list(request):
             device.service_state = worst_state(device)
     active = {key: value for key, value in filters.items() if value}
     narrowing = {key: value for key, value in active.items() if key != 'sort'}
-    chips = [(label, urlencode(params), narrowing == params) for label, params in QUICK_FILTERS]
+    quick_filters = list(QUICK_FILTERS)
+    if request.user.has_perm('infra.view_networkport'):
+        quick_filters.append(('Uncabled ports', {'cabling': 'unconnected'}))
+    chips = [(label, urlencode(params), narrowing == params) for label, params in quick_filters]
     page_ips = [address.ip for device in page.object_list for address in device.addresses.all() if address.ip]
     context = {
         'page': page, 'filters': filters, 'filtered': bool(narrowing), 'chips': chips,
@@ -124,7 +137,9 @@ def device_list(request):
         'duplicate_ips': set(shared_ips().filter(ip__in=page_ips).values_list('ip', flat=True)),
         'vendors': Device.objects.exclude(vendor='').order_by('vendor').values_list('vendor', flat=True).distinct(),
         'warranty_options': WARRANTY_OPTIONS, 'placement_options': PLACEMENT_OPTIONS,
-        'address_options': ADDRESS_OPTIONS, 'show_services': can_view_services,
+        'address_options': ADDRESS_OPTIONS, 'missing_options': MISSING_OPTIONS,
+        'cabling_options': CABLING_OPTIONS if request.user.has_perm('infra.view_networkport') else {},
+        'show_services': can_view_services,
         'sort_options': {key: label for key, (label, _) in SORT_OPTIONS.items()},
     }
     if request.user.has_perm('infra.view_rack'):

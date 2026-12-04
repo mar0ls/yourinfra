@@ -71,6 +71,24 @@ STORAGES = {
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage' if not DEBUG
                                else 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 }
+# Optional outbound channels for the attention digest (notify_attention).
+YOURINFRA_NTFY_URL = os.getenv('YOURINFRA_NTFY_URL', '')
+YOURINFRA_NTFY_TOKEN = os.getenv('YOURINFRA_NTFY_TOKEN', '')
+YOURINFRA_NOTIFY_EMAIL_TO = os.getenv('YOURINFRA_NOTIFY_EMAIL_TO', '')
+YOURINFRA_PUBLIC_URL = os.getenv('YOURINFRA_PUBLIC_URL', '')
+EMAIL_HOST = os.getenv('YOURINFRA_SMTP_HOST', '')
+try:
+    EMAIL_PORT = int(os.getenv('YOURINFRA_SMTP_PORT', '587') or '587')
+except ValueError as exc:
+    raise ImproperlyConfigured('YOURINFRA_SMTP_PORT must be a number.') from exc
+EMAIL_HOST_USER = os.getenv('YOURINFRA_SMTP_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('YOURINFRA_SMTP_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('YOURINFRA_SMTP_TLS') == '1'
+EMAIL_USE_SSL = os.getenv('YOURINFRA_SMTP_SSL') == '1'
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured('Set only one of YOURINFRA_SMTP_TLS and YOURINFRA_SMTP_SSL.')
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.getenv('YOURINFRA_NOTIFY_FROM', 'yourinfra@localhost')
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'

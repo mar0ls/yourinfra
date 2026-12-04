@@ -39,10 +39,12 @@
     <section class="panel" aria-labelledby="upkeep">
       <div class="panel-head"><h2 id="upkeep">Upkeep</h2></div>
       {% if duplicate_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ duplicate_count }} IP address{{ duplicate_count|pluralize:'es' }} recorded on more than one device. <a href="{% url 'device_list' %}?addresses=duplicate">Review duplicate IPs</a></span></p>{% endif %}
+      {% if unlocated_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ unlocated_count }} device{{ unlocated_count|pluralize }} without a location. <a href="{% url 'device_list' %}?missing=location">Review devices without a location</a></span></p>{% endif %}
+      {% if unconnected_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ unconnected_count }} port{{ unconnected_count|pluralize }} without a cable. <a href="{% url 'device_list' %}?cabling=unconnected">Review ports without a cable</a></span></p>{% endif %}
       {% if expiring %}
       <ul class="rows">{% for device in expiring %}<li><div><a class="row-title" href="{% url 'device' device.pk %}">{{ device.name }}</a><span>Warranty {% if device.warranty_until < today %}ended{% else %}ends{% endif %} <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time></span></div><span class="badge {% if device.warranty_until < today %}state-down{% else %}state-pending{% endif %}">{% if device.warranty_until < today %}Expired{% else %}Ending soon{% endif %}</span></li>{% endfor %}</ul>
       <p class="links">{% if expired_count %}<a href="{% url 'device_list' %}?warranty=expired&amp;sort=warranty">All expired ({{ expired_count }})</a>{% endif %}{% if expiring_count %}<a href="{% url 'device_list' %}?warranty=soon&amp;sort=warranty">Ending within 90 days ({{ expiring_count }})</a>{% endif %}</p>
-      {% elif not duplicate_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No warranty or address issues.</p>{% endif %}
+      {% elif not duplicate_count and not unlocated_count and not unconnected_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No warranty, address, location or cabling issues.</p>{% endif %}
     </section>
   </div>
 

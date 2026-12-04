@@ -24,11 +24,12 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from qrcode.image.svg import SvgPathImage
 
+from . import attention
 from .assistant import diagnostic_action, diagnostic_config, direct_action, model_action, validated
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
 from .ipam import free_addresses, occupants_by_network
-from .inventory_views import WARRANTY_SOON_DAYS, rack_usage, worst_state
+from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, Observation, Rack, Service, Subnet, Vlan
 from .rules import STATE_PRIORITY
 
@@ -79,15 +80,17 @@ def dashboard(request):
     if query:  # old bookmarks of the former overview search
         return redirect(f"{reverse('device_list')}?{urlencode({'q': query})}")
     user = request.user
-    today = timezone.now().date()
-    soon = today + timedelta(days=WARRANTY_SOON_DAYS)
-    expiring = Device.objects.filter(warranty_until__lte=soon).order_by('warranty_until', 'name')
+    overview = attention.snapshot(ATTENTION_LIMIT)
     context = {
         'device_count': Device.objects.count(),
-        'expired_count': expiring.filter(warranty_until__lt=today).count(),
-        'expiring_count': expiring.filter(warranty_until__gte=today).count(),
-        'expiring': expiring[:ATTENTION_LIMIT], 'today': today,
-        'duplicate_count': shared_ips().count(),
+        'today': overview['today'],
+        'expired_count': overview['warranty_expired'],
+        'expiring_count': overview['warranty_soon'],
+        'expiring': overview['expiring'],
+        'duplicate_count': overview['duplicate_ips'],
+        'unlocated_count': overview['unlocated'],
+        'unconnected_count': (overview['unconnected_ports']
+                              if user.has_perm('infra.view_networkport') else 0),
         'changes': Change.objects.select_related('device', 'actor')[:ATTENTION_LIMIT],
     }
     if user.has_perm('infra.view_service'):

@@ -18,6 +18,13 @@ services:
       # YOURINFRA_AI: ollama
       # YOURINFRA_MODEL: qwen3.5:4b
       # YOURINFRA_AI_URL: http://host.docker.internal:11434
+      # Attention digest (see README, "Alerts"):
+      # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
+      # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com
+      # YOURINFRA_PUBLIC_URL: https://inventory.example.lan
+      # YOURINFRA_SMTP_HOST: smtp.example.com
+      # YOURINFRA_SMTP_PORT: "587"
+      # YOURINFRA_SMTP_TLS: "1"
     volumes:
       - yourinfra-data:/data
     healthcheck:

@@ -13,6 +13,11 @@ services:
       YOURINFRA_HSTS_SUBDOMAINS: ${YOURINFRA_HSTS_SUBDOMAINS:-}
       YOURINFRA_HSTS_PRELOAD: ${YOURINFRA_HSTS_PRELOAD:-}
       YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
+      # Attention digest (see README, "Alerts"):
+      # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
+      # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com
+      # YOURINFRA_PUBLIC_URL: https://inventory.example.lan
+      # YOURINFRA_SMTP_HOST: smtp.example.com
     volumes:
       - yourinfra-data:/data
 
