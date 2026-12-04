@@ -33,4 +33,4 @@ Panels are flat with a border and a one-pixel shadow. Only the search dialog, th
 
 Controls are at least 24px; form controls and actions on phones 44px. Not yet tested with a screen reader or an IME.
 
-Accounts and deleting devices or racks are still done in Django administration, which uses the same colours, theme choice, header and sidebar.
+Deleting devices and racks, and issuing API tokens, are still done in Django administration, which uses the same colours, theme choice, header and sidebar. Accounts, their permissions and the audit log are edited in the application.

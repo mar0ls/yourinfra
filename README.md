@@ -37,6 +37,9 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 - Ports and cables between devices, VLANs and IP networks with the first unrecorded address.
 - Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, IP, MAC, rack or network.
 - CSV import with a preview, a JSON API with per-user tokens, discovery from DHCP leases, LLDP and Proxmox VE.
+- Printable QR labels for a whole rack, and a JSON or importer-compatible CSV export.
+- Accounts, permissions and the audit log edited in the application; API tokens stay in `/admin/`.
+- An overview that points out expired warranties, duplicate addresses, devices without a location and ports without a cable, with an optional ntfy or e-mail digest.
 - Optional service state from an external monitor and an optional assistant.
 
 ## Docker
@@ -124,7 +127,7 @@ python manage.py runserver 127.0.0.1:8000
 
 ## Using it
 
-Devices, addresses, racks, ports, cables, services, VLANs and networks are edited in the application. Accounts, API keys, and deleting devices or racks are handled in `/admin/`.
+Devices, addresses, racks, ports, cables, services, VLANs, networks and accounts are edited in the application. API keys and deleting devices or racks are handled in `/admin/`.
 
 - Device list filters are kept in the URL, so a view can be bookmarked. Saving from a filtered list returns to it.
 - A complete IP address matches exactly; longer addresses starting with it are listed separately. A fragment such as `192.0.2.` matches the start of addresses.
@@ -133,11 +136,24 @@ Devices, addresses, racks, ports, cables, services, VLANs and networks are edite
 - A rack cannot be made shorter than its highest device.
 - "Free" addresses are only unrecorded ones. DHCP ranges, gateways and undocumented hosts are unknown to the application.
 - A VLAN used by a network or port cannot be removed. Removing a network keeps the addresses on their devices.
-- The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page.
+- The overview links every warning to a filtered device list: expired or ending warranty, duplicate IPs, devices without a location and ports without a cable.
+- The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page. A rack can print one label per device at `/racks/<id>/labels/`.
 
-The device timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API `PATCH` requests, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down.
+The device timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API writes, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down.
 
-The audit log in `/admin/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values.
+The audit log at `/audit/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service, account or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values.
+
+## Export and backup
+
+```sh
+python manage.py export_inventory --format json --output /data/inventory.json
+python manage.py export_inventory --format csv --output /data/inventory.csv
+python manage.py backup_db /data/backup.sqlite3
+```
+
+`export_inventory` writes to standard output by default and needs `--output` and `--force` to replace a file. JSON holds racks, VLANs, networks, addresses, ports, cables and services; it does not contain accounts, tokens or history. CSV uses exactly the columns of the import template, so it can be imported again; it keeps one address per device and warns on stderr when the 200-row or 64 KiB import limits or the missing fields make that lossy. The CSV is the import format and is not escaped against spreadsheet formula injection; do not open it in a spreadsheet without checking it.
+
+`backup_db` copies the SQLite database with SQLite's online backup API, checks the copy and writes it with mode `0600`; without a destination it writes a timestamped file next to the database. In PostgreSQL use `pg_dump` instead. A backup contains password hashes and is not encrypted, so protect it like the database.
 
 ## Permissions
 
@@ -153,6 +169,8 @@ Operators need Django permissions, not `staff` status.
 | Ports and cables | `view_device`, `view_networkport`, `view_networklink`, plus the matching `add_`, `change_`, `delete_` |
 | Services | `view_device`, `view_service`, plus the matching `add_`, `change_`, `delete_` |
 | CSV import | `view_device`, `add_device`, `add_address`; `change_device` to fill in existing devices |
+| Accounts | `auth.view_user`, `auth.add_user`, `auth.change_user`, `auth.delete_user`; without administrator status only accounts and permissions no wider than one's own |
+| Audit log | `view_auditentry` |
 
 ## CSV import
 
@@ -237,6 +255,17 @@ python manage.py sync_uptime --every 30   # keep running
 
 If a sync fails, the last measurements stay and are marked as such.
 
+## Alerts
+
+`notify_attention` prints the same reminders as the overview: expired or ending warranty, duplicate addresses, devices without a location and ports without a cable.
+
+```sh
+python manage.py notify_attention             # print the digest; no network calls
+python manage.py notify_attention --send      # send it to every configured channel
+```
+
+Set `YOURINFRA_NTFY_URL` (and optionally `YOURINFRA_NTFY_TOKEN`) for ntfy: the digest is POSTed to that topic URL; use an HTTPS URL, because a token travels in a bearer header. For e-mail set `YOURINFRA_NOTIFY_EMAIL_TO` and the `YOURINFRA_SMTP_*` variables in the configuration table, with TLS or SSL. `YOURINFRA_PUBLIC_URL` adds links to the filtered device lists. Nothing is sent when there is nothing to report. The digest contains counts and, with that base address, links to your installation; choose a channel you trust. Run the command from cron or a systemd timer, for example daily.
+
 ## API
 
 ```sh
@@ -253,11 +282,17 @@ A token has the permissions of its user and expires after the chosen time. It su
 | `POST /api/v1/devices/` | Create a device; `asset_id` required |
 | `GET`, `PATCH /api/v1/devices/<asset_id>/` | Read or change a device |
 | `POST /api/v1/devices/<asset_id>/addresses/` | Add an address: `ip`, `mac`, `role` |
+| `GET`, `POST /api/v1/devices/<asset_id>/ports/` | List or add a port; `vlan` may be null |
+| `GET`, `PATCH`, `DELETE /api/v1/ports/<id>/` | Read, change or remove a port |
+| `GET`, `POST /api/v1/links/` | List or add a cable between two port IDs |
+| `GET`, `DELETE /api/v1/links/<id>/` | Read or remove a cable |
+| `GET`, `POST /api/v1/vlans/` | List or add a VLAN |
+| `GET`, `PATCH`, `DELETE /api/v1/vlans/<id>/` | Read, rename or remove a VLAN; the number cannot change |
 | `GET /api/v1/racks/`, `services/`, `subnets/` (and `<id>/`) | Read only |
 
-Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`.
+Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`. Ports and cables use the same `view_device`, `view_networkport` and `view_networklink` combination as the application; VLANs need `view_device`, `view_subnet` and `view_vlan`. Removing a port that has a cable also needs `delete_networklink`.
 
-Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`.
+Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` on a device, port or VLAN requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. A port name is unique on its device, ignoring case; a busy port or a VLAN in use answers `409`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`.
 
 ## Assistant
 
@@ -284,11 +319,17 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 | `YOURINFRA_STATIC_ROOT` | `collectstatic` target |
 | `YOURINFRA_UPTIME_URL`, `YOURINFRA_UPTIME_TOKEN` | External monitor |
 | `YOURINFRA_PROXMOX_URL`, `YOURINFRA_PROXMOX_TOKEN`, `YOURINFRA_PROXMOX_FINGERPRINT` | `sync_proxmox` |
+| `YOURINFRA_NTFY_URL`, `YOURINFRA_NTFY_TOKEN` | `notify_attention` over ntfy |
+| `YOURINFRA_NOTIFY_EMAIL_TO`, `YOURINFRA_NOTIFY_FROM` | `notify_attention` by e-mail (comma separated recipients) |
+| `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
+| `YOURINFRA_PUBLIC_URL` | Base address used in digest links |
 | `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant |
 
 ## Accounts and sign-in
 
-Administrators create accounts in `/admin/`; everyone changes their own password under "Change password".
+Accounts and their permissions are edited under `/accounts/` with the matching `auth.*_user` permission. An administrator can manage everything. Anyone else can give out only permissions they hold, and can manage only accounts that hold nothing they lack and are not staff or administrators. The last active administrator cannot be disabled or removed, you cannot disable or remove yourself, and your own password is changed under "Change password". API tokens remain in `/admin/`; disabling an account stops its tokens immediately. Everyone changes their own password under "Change password".
+
+The audit log at `/audit/` is read-only and needs `view_auditentry`.
 
 `/login/` is the only sign-in page. Failed attempts block further ones for 30 s, doubling up to 15 minutes, after:
 

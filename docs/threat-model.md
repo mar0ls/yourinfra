@@ -1,6 +1,6 @@
 # Threat model
 
-Scope: the application run from its Docker image on a home or small-office network. Analysis at commit `9aa4957` on 2026-12-01; the status column describes release 0.0.1 as of 2026-12-02. Method: STRIDE over the data flows below, code review, and probes against a throwaway database and container.
+Scope: the application run from its Docker image on a home or small-office network. Analysis refreshed on 2026-12-02 for the working tree after the 0.0.1 hardening and the accounts, audit, export/backup, alerts, API-write and label changes; the status column describes the current code, not a release. Method: STRIDE over the data flows below, code review, the test suite, and probes against a throwaway database and container.
 
 Not covered: Django, gunicorn and database internals, the host, a reverse proxy, load testing, operating system packages in the image, and review by anyone other than the authors.
 
@@ -27,21 +27,25 @@ flowchart LR
     app[YourInfra: gunicorn, Django]
     db[(SQLite volume or PostgreSQL)]
     cli[Management commands]
+    files[Export and backup files]
   end
   monitor[External monitor]
   pve[Proxmox VE]
   model[Model provider, optional]
+  alert[ntfy or SMTP, optional]
   browser -- HTTP or HTTPS, session --> app
   client -- HTTP or HTTPS, token --> app
   app --> db
   cli --> db
+  cli -- export, backup --> files
+  cli -- attention digest --> alert
   monitor -- states and samples --> cli
   pve -- guests and MACs --> cli
   device -- lease hostname, LLDP name --> cli
   app -- typed question --> model
 ```
 
-Actors: an anonymous host on the network, an operator with limited permissions, an administrator, a token holder, a hostile LAN device, a compromised upstream service, and someone with access to the host or its volume.
+Actors: an anonymous host on the network, an operator with limited permissions, an account manager, an auditor, an administrator, a token holder, a hostile LAN device, a compromised upstream service, and someone with access to the host or its volume.
 
 ## Controls that held in testing
 
@@ -54,21 +58,72 @@ Actors: an anonymous host on the network, an operator with limited permissions, 
 - The container runs as an unprivileged user that cannot write to the application directory. The database and source files are not served.
 - `pip-audit` reported no known vulnerabilities for the locked Python packages. A Trivy scan of the image found no critical findings and no high ones with an available fix; 53 high findings in Debian packages had no fix on 2026-12-02.
 - Every page was opened in a browser under the content security policy; no application code was blocked.
+- Account pages are permission-gated: only administrators may open another administrator, grant administration or remove the last active administrator; you cannot disable or remove yourself. Disabling an account blocks its tokens.
+- The audit log records inventory writes and account creation, permission changes and removal; the page is read-only and needs `view_auditentry`. Authentication events go to the process log.
+- API writes for ports, cables and VLANs check the same permissions as the application before looking a record up, require revisions for changes, and answer 409 for stale data, busy ports and VLANs in use.
+- `export_inventory` and `backup_db` write through a private `mkstemp` file with mode `0600` and replace the destination atomically; the export contains no accounts or tokens, and the backup passes `PRAGMA integrity_check`.
+- `notify_attention` is opt-in, validates the ntfy URL, ignores proxies and redirects, uses a timeout, and sends counts and links rather than inventory names.
+- Field cards and rack labels need `view_device` (labels also `view_rack`), and their absolute URLs use the validated `Host`.
 - By design: the assistant accepts only four validated actions from a model, a move needs approval bound to the user and the device revision, and inventory data is not sent to the model.
+
+## STRIDE
+
+The categories below describe the application as a whole. The findings table tracks the gaps worth changing; the rest is either covered by a control or accepted on purpose.
+
+### Spoofing
+
+- Sessions are kept in the database and named by a cookie; the only sign-in page is throttled per account and address, and a successful sign-in clears only its own counter (T1, T2). CSRF is enforced on session writes.
+- API tokens are random, stored as SHA-256 hashes, expire, and are refused when the account is disabled (T7). A stolen token or session works until it expires or is revoked.
+- Accounts: without administrator status one can manage only accounts that hold nothing one lacks and are not staff or administrators, and can give out only permissions one holds (T23). The last active administrator cannot be removed. Disabling an account blocks its tokens; existing browser sessions end at their next request because the account is gone or inactive.
+- Discovery data is spoofable by design: DHCP hostnames, LLDP neighbour names and cloned MACs are chosen by devices, so name matching is opt-in (T4). Proxmox data comes from an authenticated API but is matched by name only after MAC and asset ID.
+- Residual: a password reset ends the account's sessions but does not revoke its API tokens; delete the tokens or disable the account when access must stop (T7).
+
+### Tampering
+
+- Inventory writes use form validation, database constraints, rack collision checks, optimistic `revision` on devices, ports and VLANs, and a transaction around cable changes. API writes mirror the web permissions and answer 409 on a stale revision, a busy port or a VLAN in use.
+- CSV import, DHCP, LLDP and Proxmox preview by default and write only with `--apply`; name matching needs an explicit switch (T4).
+- Export and backup files are created with `mkstemp`, mode `0600`, and atomically replace the destination, so a pre-existing symlink is replaced rather than followed (T18). The backup is checked with `PRAGMA integrity_check`.
+- Residual: anyone with the database, volume, secret key or host can rewrite any record and the audit log; that is outside the application boundary. SQLite ignores `select_for_update`, so uniqueness constraints and its single-writer behaviour carry the load.
+
+### Repudiation
+
+- `AuditEntry` records inventory writes and account creation, permission changes and removal, with the acting account, source (`web`, `api`, `command`), action, record type and record name. `Change` entries give the per-device timeline; authentication events and requests go to the process log. Removing an account keeps `actor_name` in old audit entries.
+- The audit page is read-only and needs `view_auditentry`; Django administration exposes the same entries read-only.
+- Residual: authentication events are not in `AuditEntry`, and audit rows are not signed or stored outside the database (T5). Someone who controls the host can remove them (accepted).
+
+### Information disclosure
+
+- The application speaks HTTP unless a TLS proxy is used (T3); secure cookies and HSTS are opt-in with `YOURINFRA_HTTPS`. The database and backups are not encrypted (T17).
+- API endpoints check permissions before looking a record up, so a token cannot use 403/404 as an existence oracle (T6); tokens are never returned after issue.
+- Templates escape stored names and notes; the CSP forbids inline code; field cards and rack labels require `view_device` (labels also `view_rack`).
+- The attention digest is opt-in and carries counts and links, not inventory names, but it still leaves the host; use an HTTPS ntfy URL and SMTP over TLS/SSL (T19).
+- Export files can contain notes, management URLs and addresses; they are mode `0600`, and the JSON has no accounts or tokens. CSV is the importer format and is not spreadsheet-safe (T21). QR labels and field cards encode an absolute URL built from the validated `Host` header (T22).
+
+### Denial of service
+
+- Requests over 1 MiB are refused, gunicorn workers time out, sign-ins are throttled, lists are paginated, and the assistant has a bounded action set. Rack label pages are bounded by the rack height; export and backup are local commands, not web routes.
+- The notification command uses a 10 s network timeout and attempts every configured channel before failing.
+- Residual: there is no application rate limit outside sign-in; put limits on the proxy (T12). Export and backup scan the whole database, and a very large inventory makes them slow.
+
+### Elevation of privilege
+
+- Operators need model permissions; the API uses the token owner's permissions. Account management needs `auth.*_user`, the audit page `view_auditentry`, and only administrators may grant administration or touch another administrator.
+- API writes require the same view plus add/change/delete permissions as the application; removing a linked port also needs `delete_networklink`. The asset-ID route guard keeps an asset ID from ending in `/addresses` or `/ports`.
+- Residual: `auth.change_user` can reset passwords of accounts no wider than its own (accepted); staff who may edit users in Django administration can grant themselves anything (accepted); there are no per-device ACLs, so `view_device` covers the whole inventory (accepted); host access is total (accepted).
 
 ## Findings
 
-Severity assumes a LAN installation. Anything reachable from the internet raises T2, T5 and T12.
+Severity assumes a LAN installation. Anything reachable from the internet raises T2, T3, T5, T12 and T19.
 
-| ID | STRIDE | Severity | Finding | Evidence | Proposed change | Status in 0.0.1 |
+| ID | STRIDE | Severity | Finding | Evidence | Proposed change | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | Spoofing | Medium | Any account holder can guess other passwords without ever being blocked: a successful sign-in clears the counter of the whole address. | 40 of 40 guesses evaluated when an own account signed in after every fourth | Count per account and address; clear only that pair | Fixed: counted per account and address; success clears only that pair. 5 of 40 guesses evaluated. |
 | T2 | Spoofing, DoS | Medium | The throttle is per connecting address only. Behind a proxy (or any shared address) five failures lock everyone out; one account tried from many addresses is never blocked. Parallel requests slightly exceed the limit. | Another user got 429 with the correct password; 0 of 60 distributed attempts blocked; 7 of 40 parallel attempts evaluated | Add a per-account counter, atomic increments and a trusted proxy setting | Fixed: added address and account counters, counting before the password check (5 of 40 parallel attempts evaluated) and `YOURINFRA_TRUSTED_PROXIES`. An account can now be locked out by others for up to 15 minutes. |
 | T3 | Disclosure | Medium | Plain HTTP by default and Compose publishes on all interfaces, so passwords, sessions and tokens cross the network readable. | `check --deploy` warnings W004, W008, W012, W016; `docker-compose.yml` | Document a TLS proxy as the expected setup; consider binding to loopback by default | Partly: Compose publishes on loopback by default, a page opened over plain HTTP from another host warns, and README requires a TLS proxy for network access. HTTP remains possible. |
 | T4 | Tampering, Spoofing | Medium | DHCP, LLDP and Proxmox syncs match on names that devices choose. A device that calls itself like an inventoried one gets its address attached there. The preview shows counts, not the records to be changed. One conflicting lease rejects the whole file. | Probe: a lease named after a device was attached to it; preview read `New: 1`; an LLDP neighbour was linked the same way. Proxmox: code review | Print every planned change with its target; skip and report conflicts | Fixed for DHCP and LLDP: matching by hostname or neighbour name needs `--trust-hostnames` or `--trust-names`. Proxmox guests, read from an authenticated API, are still matched by name; previews list it. |
-| T5 | Repudiation | Medium | Several writes leave no timeline entry: device creation, API address creation, rack, network and VLAN changes, addresses added by DHCP, links from LLDP and CSV. Failed and successful sign-ins are not logged and there is no access log. | Probe: API create plus address added 0 entries; container log after 40 failed sign-ins shows only start-up lines | Record these writes; log authentication events | Fixed: audit log of inventory writes, authentication events and access log. The audit log names records, not values. |
+| T5 | Repudiation | Medium | Several writes leave no timeline entry: device creation, API address creation, rack, network and VLAN changes, addresses added by DHCP, links from LLDP and CSV. Failed and successful sign-ins are not logged and there is no access log. | Probe: API create plus address added 0 entries; container log after 40 failed sign-ins shows only start-up lines | Record these writes; log authentication events | Fixed: audit log of inventory writes, account creation, permission changes, account removal, and an access log. Authentication events go to the process log. The audit log names records, not values. |
 | T6 | Disclosure, Elevation | Low | API: `PATCH` returns the full record to a token without `view_device`; a token without permissions can tell existing asset IDs (403) from missing ones (404); placing a device in a rack needs no `view_rack`, unlike the application. | Probes | Check permission before lookup; require view permissions to match the web rules | Fixed. |
-| T7 | Spoofing | Low | API tokens never expire and survive a password change. | Probe: token worked after a password change and when dated ten years back | Optional expiry; revoke on password change | Mostly fixed: new tokens expire after 365 days unless asked otherwise. A password change still does not revoke them. |
+| T7 | Spoofing | Low | API tokens never expire and survive a password change. | Probe: token worked after a password change and when dated ten years back | Optional expiry; revoke on password change | Mostly fixed: new tokens expire after 365 days unless asked otherwise. A password change still does not revoke them or end other sessions; disabling the account does both in effect. |
 | T8 | Spoofing | Low | Operators without `staff` cannot change their own password. | `/admin/password_change/` redirects them to sign-in | Add a password change page | Fixed. |
 | T9 | DoS | Low | A JSON string with a lone surrogate makes the API answer 500. | Probe | Reject it as invalid input | Fixed. |
 | T10 | Tampering | Low | A wrong or hostile monitor can show a service as up indefinitely with a future timestamp, and stop `sync_uptime --every` with an oversized number. | Probe: state `up` for 2099; `OverflowError` is not caught | Reject future timestamps and out-of-range values | Fixed. |
@@ -78,19 +133,34 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 | T14 | Spoofing | Low | A one-character secret key is accepted. | Container start-up with `YOURINFRA_SECRET_KEY=x` | Refuse short keys outside debug mode | Fixed: at least 32 characters. |
 | T15 | DoS | Low | `YOURINFRA_HTTPS=1` sends HSTS with `includeSubDomains` and `preload`, which can break other names under the same domain. | `infra/settings.py` | Make both opt-in | Fixed: both are opt-in. |
 | T16 | Tampering | Low | Supply chain: dependency ranges instead of pins, base image and CI actions referenced by tag, no image scan, SBOM or signature. | `requirements.txt`, `Dockerfile`, CI | Pin by hash or digest and scan before publishing | Mostly fixed: hashed lock file, base image and actions pinned, CI audits packages and scans the image. Images are not signed. |
-| T17 | Disclosure | Low | The database is not encrypted and there is no documented backup. | `/data` in the container | Document backup and protect the volume | Partly: the database is readable only by the application user and backup is documented. It is not encrypted. |
+| T17 | Disclosure | Low | The database is not encrypted and there is no documented backup. | `/data` in the container | Document backup and protect the volume | Partly: `backup_db` makes a checked, timestamped SQLite copy with mode `0600`, and backup is documented. The database and the copy are not encrypted. |
+| T18 | Tampering, Disclosure | Low | `backup_db` and `export_inventory` wrote through a predictable `.tmp` path, so a local user with write access to the destination directory could read the intermediate file or pre-create a symlink. | Code review of both commands | Use an unpredictable private temporary file and replace atomically | Fixed: both commands use `mkstemp` (mode `0600`) and `os.replace`; a test confirms an existing symlink is replaced, not followed. |
+| T19 | Disclosure | Low | The attention digest can cross the network in clear text: the ntfy URL may be `http://`, and SMTP TLS/SSL is optional. | `infra/notify.py`, `infra/settings.py` | Require HTTPS when a token is used and document SMTP TLS | Open: the command rejects a URL with credentials and ignores redirects and proxies, but plain HTTP is allowed. Use HTTPS and SMTP over TLS/SSL. |
+| T20 | DoS, Tampering | Low | A concurrent create that hits a unique constraint can answer 500 instead of a conflict: API device and address creation, and account creation. | Code review | Catch `IntegrityError` and answer 409 | Open. Other writers (ports, links, VLANs) already map this to 409. |
+| T21 | Tampering | Low | CSV export is not spreadsheet-safe: a value beginning with `=`, `+`, `-` or `@` can be evaluated when the file is opened in a spreadsheet. | Code review of `infra/export.py` | Escape for spreadsheets or document that the CSV is for the importer | Accepted and documented: the CSV is the import format; JSON is for inspection. |
+| T22 | Spoofing | Low | Rack labels and field cards encode an absolute URL built from the request `Host`, so a host name allowed by `YOURINFRA_HOSTS` but controlled by an attacker could end up in a printed label. | Code review of `infra/views.py` | Keep the allowed hosts narrow and print under the intended name | Mitigated by `YOURINFRA_HOSTS`; a foreign `Host` header is already rejected. |
+| T23 | Elevation | High | The accounts page let a holder of `auth.change_user` without administrator status grant themselves any inventory permission, and set the password of a staff account and sign in as it. It also changed one's own password without asking for the current one. Found in review before release. | Probe: the manager gained `delete_device`; a staff password was replaced | Limit managers to what they hold; send own password changes to the page that asks for the current one | Fixed. |
 
 ## Accepted by design
 
 - Staff who may edit users can grant themselves any permission (Django administration).
+- `auth.change_user` lets a manager set the password of, and so act as, any account that holds no more than the manager does and is not staff or an administrator.
 - `view_device` includes addresses, notes and the change history, which can mention racks.
-- Whoever controls the host, the volume or the secret key controls the application.
+- Whoever controls the host, the volume or the secret key controls the application. A `backup_db` copy contains password hashes and is not encrypted; protect it like the database.
 - A cloned MAC rewrites the recorded IP on the next DHCP sync; MAC addresses do not authenticate anything.
-- With a model enabled, the typed question leaves the application; a cloud provider needs explicit opt-in.
+- With a model enabled, the typed question leaves the application; a cloud provider needs explicit opt-in. An enabled `notify_attention` channel sends the attention counts and links to your installation to ntfy or an SMTP server; both are off by default.
+- A password reset ends the account's sessions but does not revoke API tokens (T7); delete them or disable the account when access must stop.
+- CSV export is intended for the importer and is not escaped against spreadsheet formula injection (T21).
+- Rack labels and field cards contain the absolute URL derived from the request `Host` (T22).
 
-## Running 0.0.1 safely
+## Running it safely
 
 - Keep the application on a trusted network or a VPN; use a TLS proxy and set the trusted proxy address (T3).
 - Use `--trust-hostnames` and `--trust-names` only after reading the preview (T4).
 - Delete API tokens that are no longer needed, and after changing a password that may have leaked (T7).
-- Put rate limits on the proxy (T12), protect access to the data volume and encrypt backups (T17).
+- Put rate limits on the proxy (T12).
+- Grant `auth.*_user` and `view_auditentry` deliberately; an account manager can act as any account no wider than their own.
+- Run `backup_db` regularly (or `pg_dump` with PostgreSQL), keep the copies off the host, and protect the data volume; neither the database nor the backup is encrypted (T17).
+- For the attention digest use an HTTPS ntfy URL, ideally with a token, and SMTP over TLS or SSL (T19).
+- Keep `YOURINFRA_HOSTS` to the names you really use, and open labels and field cards under the intended name (T22).
+- Open exported CSV files in the importer rather than a spreadsheet, or check them first (T21).

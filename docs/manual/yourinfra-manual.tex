@@ -12,7 +12,7 @@
 \newcommand{\appversion}{0.0.1}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
-\newcommand{\releasedate}{2 December 2026}
+\newcommand{\releasedate}{4 December 2026}
 
 \definecolor{teal}{HTML}{0B6E5F}
 \definecolor{ink}{HTML}{15201D}
@@ -77,8 +77,9 @@
 \section{What YourInfra does}
 
 YourInfra records the equipment of a home lab or a small site: devices and their IP and MAC addresses, racks,
-ports and cables, VLANs and IP networks. You search it, edit it in the browser, import it from CSV files and read
-it through an API.
+ports and cables, VLANs and IP networks. You search it, edit it in the browser, import it from CSV files, read it
+through an API and export or back it up from the command line. Racks print QR labels, and the overview can send
+an attention digest to ntfy or e-mail.
 
 It does not scan or probe your network. Discovery works from files and services you point it at (DHCP leases,
 LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. ``Free'' always
@@ -201,14 +202,22 @@ Back up while the application runs. The copy contains the whole inventory and pa
 it, for example with \texttt{age} or \texttt{gpg}.
 
 \begin{lstlisting}
-docker compose exec app python -c "
-import sqlite3
-source = sqlite3.connect('/data/yourinfra.sqlite3')
-copy = sqlite3.connect('/tmp/backup.sqlite3')
-source.backup(copy)
-copy.close()
-"
-docker compose cp app:/tmp/backup.sqlite3 ./backup.sqlite3
+docker compose exec app python manage.py backup_db /data/backup.sqlite3
+docker compose cp app:/data/backup.sqlite3 ./backup.sqlite3
+\end{lstlisting}
+
+Without a destination the command writes a timestamped file next to the database; \texttt{--force} replaces an
+existing one. It copies with SQLite's online backup API, checks the copy, and writes it readable only by the
+application user.
+
+\texttt{export\_inventory} writes the inventory for inspection or for moving it to another installation. JSON is
+complete but cannot be imported back; CSV uses the import columns and can be imported again, with one address per
+device and the import limits of 200 rows and 64\,KiB. The CSV is not escaped against spreadsheet formula
+injection, so check it before opening it in a spreadsheet.
+
+\begin{lstlisting}
+docker compose exec app python manage.py export_inventory --format json --output /data/inventory.json
+docker compose cp app:/data/inventory.json ./
 \end{lstlisting}
 
 Restoring replaces everything recorded since the backup:
@@ -241,7 +250,8 @@ With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use
 
 After signing in you see the overview. The top bar holds search, the assistant and \ui{Add device}. The sidebar
 leads to \ui{Overview}, \ui{Devices}, \ui{Racks}, \ui{Networks}, \ui{Availability}, \ui{Assistant},
-\ui{CSV import} and, for staff accounts, \ui{Administration}. At its foot are \ui{Change password}, the theme
+\ui{CSV import}, \ui{Accounts} and \ui{Audit log} when the account has the permissions for them, and, for staff
+accounts, \ui{Administration}. At its foot are \ui{Change password}, the theme
 switch and \ui{Sign out}. You only see the items your permissions allow (section~\ref{sec:permissions}).
 
 \shot{overview}{Overview: counts, services that need attention, upkeep, racks and recent changes.}
@@ -357,6 +367,11 @@ A rack cannot be made shorter than its highest device.
 
 Click a free unit to add a device with the rack, unit and face already filled in. Only an empty rack can be
 removed, in \ui{Administration}.
+
+\ui{Print labels} opens one label per device, ordered by unit, with a QR code that opens the device page. Use the
+browser's print dialog; the navigation and page heading are left out.
+
+\shot[0.82\linewidth]{rack-labels}{Labels for the devices of a rack.}
 
 \section{Networks and VLANs}
 
@@ -521,6 +536,23 @@ variables to its \texttt{environment} section, or give them to the command with
 \texttt{docker compose exec -e NAME=value}.
 \end{note}
 
+\section{Alerts}
+
+The overview lists what needs attention: expired or ending warranty, duplicate addresses, devices without a
+location and ports without a cable. The same digest can be sent from a command, from cron or a systemd timer:
+
+\begin{lstlisting}
+docker compose exec app python manage.py notify_attention
+docker compose exec app python manage.py notify_attention --send
+\end{lstlisting}
+
+Without \texttt{--send} the command only prints the digest. Set \texttt{YOURINFRA\_NTFY\_URL} (and optionally
+\texttt{YOURINFRA\_NTFY\_TOKEN}) for ntfy, using HTTPS because the token travels in a bearer header, or
+\texttt{YOURINFRA\_NOTIFY\_EMAIL\_TO} together with the \texttt{YOURINFRA\_SMTP\_*} variables for e-mail, using
+TLS or SSL. \texttt{YOURINFRA\_PUBLIC\_URL} adds links to the filtered
+device lists. Nothing is sent when there is nothing to report. The digest contains the counts and, with that base
+address, links to your installation; use a channel you trust.
+
 \section{Assistant}
 
 \shot[0.86\linewidth]{assistant}{A move proposed by the assistant, waiting for approval.}
@@ -564,11 +596,17 @@ GET /api/v1/devices/?asset\_id= & List devices \\
 POST /api/v1/devices/ & Create a device (\texttt{asset\_id} required) \\
 GET, PATCH /api/v1/devices/<id>/ & Read or change a device, by asset ID \\
 POST /api/v1/devices/<id>/addresses/ & Add an address: \texttt{ip}, \texttt{mac}, \texttt{role} \\
+GET, POST /api/v1/devices/<id>/ports/ & List or add a port; \texttt{vlan} may be null \\
+GET, PATCH, DELETE /api/v1/ports/<id>/ & Read, change or remove a port \\
+GET, POST /api/v1/links/ & List or add a cable between two port IDs \\
+GET, DELETE /api/v1/links/<id>/ & Read or remove a cable \\
+GET, POST /api/v1/vlans/ & List or add a VLAN \\
+GET, PATCH, DELETE /api/v1/vlans/<id>/ & Read, rename or remove a VLAN; its number cannot change \\
 GET /api/v1/racks/, services/, subnets/ & Read-only lists and single records \\
 \bottomrule
 \end{tabularx}
 
-To change a device, send the \texttt{revision} you last read; a stale one is refused with 409:
+To change a device, port or VLAN, send the \texttt{revision} you last read; a stale one is refused with 409:
 
 \begin{lstlisting}
 curl -X PATCH http://127.0.0.1:8000/api/v1/devices/SRV-04/ \
@@ -585,16 +623,32 @@ An address held by another device is also answered with 409, naming it:
 \end{lstlisting}
 
 Writing needs \perm{view\_device} together with \perm{add\_device}, \perm{change\_device} or
-\perm{add\_address}; setting a rack position also needs \perm{view\_rack}. Other answers: 400 for unknown fields
-or wrong types, 401 without a valid token, 403 without permission, 404 for an unknown record.
+\perm{add\_address}; setting a rack position also needs \perm{view\_rack}. Ports and cables use the same
+\perm{view\_device}, \perm{view\_networkport} and \perm{view\_networklink} combination as the application; VLANs
+need \perm{view\_device}, \perm{view\_subnet} and \perm{view\_vlan}. Removing a linked port also needs
+\perm{delete\_networklink}. A duplicate port name is refused; a busy port or a VLAN in use is answered with 409.
+Other
+answers: 400 for unknown fields or wrong types, 401 without a valid token, 403 without permission, 404 for an
+unknown record.
 
 \section{Accounts and administration}
 
 \shot{admin}{Administration, for staff accounts.}
 
-Create accounts under \ui{Users}. Operators do not need staff status; give them permissions, directly or through
-a group. Give staff status and the right to edit users only to administrators: such a person can grant
-themselves anything.
+Accounts and their permissions are edited under \ui{Accounts}, which needs the matching \texttt{auth.*\_user}
+permission. Operators do not need staff status.
+
+\shot[0.86\linewidth]{accounts}{The accounts page.}
+
+\shot[0.8\linewidth]{account-form}{Adding an account and choosing its permissions.}
+
+An administrator can manage every account. Anyone else can give out only permissions they hold themselves, and can
+manage only accounts that hold nothing they lack and are not staff or administrators. The last active
+administrator cannot be disabled or removed, and you cannot disable or remove yourself. Your own password is
+changed under \ui{Change password}, which asks for the current one. A reset signs that account out everywhere;
+its API tokens keep working until they are deleted or the account is disabled.
+
+Administration is still the place for API tokens and for deleting devices and racks.
 
 \subsection{Permissions}\label{sec:permissions}
 
@@ -613,6 +667,8 @@ change and delete \\
 Services & \perm{view\_device}, \perm{view\_service}, and the matching add, change and delete \\
 CSV import & \perm{view\_device}, \perm{add\_device}, \perm{add\_address}; \perm{change\_device} to fill existing
 devices \\
+Accounts & \perm{auth.view\_user}, \perm{auth.add\_user}, \perm{auth.change\_user}, \perm{auth.delete\_user} \\
+Audit log & \perm{view\_auditentry} \\
 \bottomrule
 \end{tabularx}
 
@@ -630,11 +686,12 @@ docker compose exec app python manage.py changepassword alex
 
 \subsection{Audit log}\label{sec:audit}
 
-\shot{audit-log}{The audit log, filtered to changes made in the application.}
+\shot[0.9\linewidth]{audit-log}{The audit log, filtered to changes made in the application.}
 
-The audit log records who created, changed or removed a device, address, rack, port, cable, network, VLAN,
-service or API token, and whether it happened in the browser, through the API or by a command. It cannot be
-edited. It names the record, not the old and new values; those are on the device timeline.
+The audit log at \ui{Audit log}, also available in \ui{Administration}, records who created, changed or removed a
+device, address, rack, port, cable, network, VLAN, service, account or API token, and whether it happened in the
+browser, through the API or by a command. It cannot be edited. It names the record, not the old and new values;
+those are on the device timeline.
 
 Sign-ins, failures, blocked attempts and requests are written to the container's output:
 
@@ -701,6 +758,10 @@ YOURINFRA\_CACHE\_DIR & Sign-in counters \\
 YOURINFRA\_STATIC\_ROOT & Static files directory \\
 YOURINFRA\_UPTIME\_URL, \_TOKEN & External monitor \\
 YOURINFRA\_PROXMOX\_URL, \_TOKEN, \_FINGERPRINT & Proxmox synchronisation \\
+YOURINFRA\_NTFY\_URL, \_TOKEN & Attention digest over ntfy \\
+YOURINFRA\_NOTIFY\_EMAIL\_TO, \_FROM & Attention digest by e-mail \\
+YOURINFRA\_SMTP\_HOST, \_PORT, \_USER, \_PASSWORD, \_TLS, \_SSL & SMTP for the digest; TLS or SSL, not both \\
+YOURINFRA\_PUBLIC\_URL & Base address in digest links \\
 YOURINFRA\_AI, YOURINFRA\_MODEL, YOURINFRA\_AI\_URL & Language model \\
 YOURINFRA\_VLLM\_TOKEN, OPENAI\_API\_KEY, YOURINFRA\_ALLOW\_CLOUD & Model credentials and cloud consent \\
 YOURINFRA\_AGENT & \texttt{1} enables local diagnostics \\
