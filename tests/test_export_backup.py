@@ -11,15 +11,18 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
+from infra import backup_crypto
 from infra.importer import apply_csv, parse_csv, plan_csv
 from infra.models import (Address, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan)
 
+PASSPHRASE = 'a-long-test-passphrase'
 
-def run(command, **options):
+
+def run(command, *args, **options):
     stdout, stderr = io.StringIO(), io.StringIO()
-    call_command(command, stdout=stdout, stderr=stderr, **options)
+    call_command(command, *args, stdout=stdout, stderr=stderr, **options)
     return stdout.getvalue(), stderr.getvalue()
 
 
@@ -137,7 +140,7 @@ class BackupDatabase(TransactionTestCase):
         Device.objects.create(asset_id='LAB-01', name='Server')
 
     def test_backup_writes_a_consistent_sqlite_file(self):
-        payload, _ = run('backup_db', destination=str(self.path))
+        payload, _ = run('backup_db', destination=str(self.path), plain=True)
         self.assertIn('password hashes', payload)
         self.assertTrue(self.path.exists())
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
@@ -156,13 +159,87 @@ class BackupDatabase(TransactionTestCase):
     def test_backup_refuses_to_replace_a_file_without_force(self):
         self.path.write_text('old', encoding='utf-8')
         with self.assertRaisesMessage(CommandError, 'already exists'):
-            run('backup_db', destination=str(self.path))
-        run('backup_db', destination=str(self.path), force=True)
+            run('backup_db', destination=str(self.path), plain=True)
+        run('backup_db', destination=str(self.path), plain=True, force=True)
         copy = sqlite3.connect(self.path)
         try:
             self.assertEqual(copy.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
         finally:
             copy.close()
+
+    def test_backup_is_encrypted_by_default_and_restores(self):
+        sealed = Path(self.folder.name) / 'backup.enc'
+        with patch.dict('os.environ', {'YOURINFRA_BACKUP_PASSPHRASE': PASSPHRASE}):
+            payload, _ = run('backup_db', destination=str(sealed))
+            run('decrypt_backup', str(sealed), str(self.path))
+        self.assertIn('encrypted', payload)
+        self.assertNotIn(b'SQLite format 3', sealed.read_bytes())
+        self.assertNotIn(b'LAB-01', sealed.read_bytes())
+        self.assertEqual(stat.S_IMODE(sealed.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(sorted(path.name for path in Path(self.folder.name).iterdir()),
+                         ['backup.enc', 'backup.sqlite3'])  # no temporary copy is left behind
+        copy = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(copy.execute('SELECT asset_id FROM infra_device').fetchone()[0], 'LAB-01')
+        finally:
+            copy.close()
+
+    def test_an_encrypted_backup_needs_a_passphrase_of_some_length(self):
+        with patch.dict('os.environ', {'YOURINFRA_BACKUP_PASSPHRASE': ''}), patch('sys.stdin.isatty', lambda: False):
+            with self.assertRaisesMessage(CommandError, 'A passphrase is needed'):
+                run('backup_db', destination=str(self.path))
+        with patch.dict('os.environ', {'YOURINFRA_BACKUP_PASSPHRASE': 'short'}):
+            with self.assertRaisesMessage(CommandError, 'at least 12'):
+                run('backup_db', destination=str(self.path))
+        self.assertFalse(self.path.exists())
+
+
+class BackupEncryption(SimpleTestCase):
+    def seal(self, data):
+        sealed = io.BytesIO()
+        backup_crypto.encrypt(io.BytesIO(data), sealed, PASSPHRASE)
+        return sealed.getvalue()
+
+    def open(self, sealed, passphrase=PASSPHRASE):
+        plain = io.BytesIO()
+        backup_crypto.decrypt(io.BytesIO(sealed), plain, passphrase)
+        return plain.getvalue()
+
+    def test_data_of_several_blocks_survives_the_round_trip(self):
+        for size in (1, backup_crypto.CHUNK, backup_crypto.CHUNK * 2 + 17):
+            data = bytes(range(256)) * (size // 256) + b'x' * (size % 256)
+            self.assertEqual(self.open(self.seal(data)), data)
+
+    def test_wrong_passphrase_damage_truncation_and_extension_are_refused(self):
+        sealed = self.seal(b'a' * (backup_crypto.CHUNK + 5))
+        first_record = len(backup_crypto.MAGIC) + 24 + 5 + backup_crypto.CHUNK + backup_crypto.TAG
+        damaged = bytearray(sealed)
+        damaged[-1] ^= 1
+        relabelled = bytearray(sealed)
+        relabelled[len(backup_crypto.MAGIC) + 24] = 1  # claim the first block is the last
+        for label, attempt in (('wrong passphrase', lambda: self.open(sealed, 'another passphrase')),
+                               ('damaged', lambda: self.open(bytes(damaged))),
+                               ('truncated at a block', lambda: self.open(sealed[:first_record])),
+                               ('truncated inside', lambda: self.open(sealed[:-3])),
+                               ('relabelled', lambda: self.open(bytes(relabelled))),
+                               ('extended', lambda: self.open(sealed + b'x')),
+                               ('not a backup', lambda: self.open(b'SQLite format 3\0' + b'0' * 64))):
+            with self.subTest(label), self.assertRaises(backup_crypto.BackupError):
+                attempt()
+
+    def test_a_failed_decryption_leaves_no_file(self):
+        with TemporaryDirectory() as folder:
+            sealed, target = Path(folder) / 'a.enc', Path(folder) / 'a.out'
+            sealed.write_bytes(self.seal(b'data')[:-1])
+            with patch.dict('os.environ', {'YOURINFRA_BACKUP_PASSPHRASE': PASSPHRASE}):
+                with self.assertRaisesMessage(CommandError, 'incomplete'):
+                    run('decrypt_backup', str(sealed), str(target))
+            self.assertEqual([path.name for path in Path(folder).iterdir()], ['a.enc'])
+
+    def test_empty_input_is_not_encrypted(self):
+        with self.assertRaisesMessage(backup_crypto.BackupError, 'nothing to encrypt'):
+            self.seal(b'')
 
 
 class BackupOtherDatabases(TestCase):
