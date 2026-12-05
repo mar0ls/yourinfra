@@ -1,5 +1,7 @@
-<p align="center"><img src="infra/static/infra/favicon.svg" alt="" width="72" height="72"></p>
-<h1 align="center">YourInfra</h1>
+<p align="center">
+  <img src="docs/img/logo.png" alt="YourInfra" width="600">
+</p>
+
 <p align="center">Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site.</p>
 
 <p align="center">
@@ -12,11 +14,23 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/manual/img/dark.png">
-    <img src="docs/manual/img/overview.png" alt="The YourInfra overview page" width="860">
-  </picture>
+  <img src="docs/img/demo.gif" alt="Overview, search, a device with its ports, a rack, networks and CSV import" width="860">
 </p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/rack.png" alt="Rack elevation with front and rear"><br><sub>Rack elevation, front and rear. A free unit opens the device form for that position.</sub></td>
+    <td width="50%"><img src="docs/img/ports.png" alt="Ports and cables of a device"><br><sub>Ports and cables, with the device and port on the other end.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/networks.png" alt="Networks and VLANs"><br><sub>Networks and VLANs: usage, addresses with their devices, the first free address.</sub></td>
+    <td><img src="docs/img/import.png" alt="CSV import preview"><br><sub>CSV import shows every row before anything is saved, including a duplicate IP.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/dark.png" alt="Overview in the dark theme"><br><sub>Dark theme.</sub></td>
+    <td><img src="docs/img/phone.png" alt="Device list, a device and a rack on a phone"><br><sub>On a phone: cards instead of tables, and labels can be scanned with the camera.</sub></td>
+  </tr>
+</table>
 
 Django, SQLite or PostgreSQL, one container. The interface, the documentation and the code are in English. The screenshots show made-up data.
 

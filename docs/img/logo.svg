@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16201e"/>
+      <stop offset="1" stop-color="#0d1312"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.3" fill="#7ee2bf" fill-opacity=".09"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="360" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="28" fill="url(#grid)"/>
+  <g transform="translate(96 76)">
+    <rect width="208" height="208" rx="40" fill="#121817" stroke="#7ee2bf" stroke-opacity=".25" stroke-width="2"/>
+    <g fill="none" stroke="#7ee2bf" stroke-width="10" stroke-linecap="round">
+      <rect x="38" y="46" width="132" height="50" rx="12"/>
+      <rect x="38" y="112" width="132" height="50" rx="12"/>
+      <path d="M64 71h14M64 137h14"/>
+      <path d="M118 71h28M118 137h28" stroke-opacity=".35"/>
+    </g>
+  </g>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+    <text x="352" y="196" font-size="112" font-weight="700" letter-spacing="-2" fill="#f3f7f6">Your<tspan fill="#7ee2bf">Infra</tspan></text>
+    <text x="356" y="252" font-size="31" fill="#9fb3ae" letter-spacing=".5">Devices, racks, IP addresses and cabling. Self-hosted.</text>
+  </g>
+</svg>
