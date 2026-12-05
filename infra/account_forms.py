@@ -7,6 +7,8 @@ from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
+from . import two_factor
+
 User = get_user_model()
 INFRA_PERMISSIONS = Permission.objects.none()  # replaced in __init__ so migrations can import this module
 # The permissions the application actually checks. Timeline, observation and token
@@ -92,6 +94,10 @@ class AccountForm(forms.ModelForm):
             # refuses to open a superuser account for anyone else.
             self.fields.pop('is_staff')
             self.fields.pop('is_superuser')
+        if self.instance.pk and self.instance.pk != actor.pk and two_factor.enabled(self.instance):
+            self.fields['reset_two_factor'] = forms.BooleanField(
+                label='Turn off two-factor sign-in', required=False,
+                help_text='For an account that has lost its authenticator and recovery codes.')
         if self.instance.pk:
             self.fields['permissions'].initial = self.instance.user_permissions.filter(pk__in=offered)
         else:
@@ -137,4 +143,6 @@ class AccountForm(forms.ModelForm):
             account.user_permissions.remove(*account.user_permissions.filter(
                 pk__in=self.fields['permissions'].queryset))
             account.user_permissions.add(*selected)
+            if self.cleaned_data.get('reset_two_factor'):
+                two_factor.disable(account)
         return account

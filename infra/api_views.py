@@ -165,8 +165,9 @@ def device_list(request):
         return JsonResponse({'detail': 'The asset_id field is required.'}, status=400)
     if payload['asset_id'].endswith(('/addresses', '/ports')):
         return JsonResponse({'detail': 'An asset ID cannot end with "/addresses" or "/ports".'}, status=400)
+    duplicate = JsonResponse({'detail': 'A device with this asset ID already exists.'}, status=409)
     if Device.objects.filter(asset_id=payload['asset_id']).exists():
-        return JsonResponse({'detail': 'A device with this asset ID already exists.'}, status=409)
+        return duplicate
     if payload.get('rack') is not None and not Rack.objects.filter(pk=payload['rack']).exists():
         return JsonResponse({'detail': 'The selected rack does not exist.'}, status=400)
     create_fields = dict(payload)
@@ -175,7 +176,12 @@ def device_list(request):
     device = Device(**create_fields)
     try:
         device.save()
-    except ValidationError as exc:
+    except (IntegrityError, ValidationError) as exc:
+        # Another request may have created it since the check above.
+        if Device.objects.filter(asset_id=payload['asset_id']).exists():
+            return duplicate
+        if isinstance(exc, IntegrityError):
+            raise
         return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
     return JsonResponse(serialize_device(device), status=201)
 
@@ -220,13 +226,14 @@ def device_detail(request, asset_id):
     for key, value in fields.items():
         setattr(device, 'rack_id' if key == 'rack' else key, value)
     try:
-        device.save()
+        with transaction.atomic():
+            device.save()
+            after = '; '.join(f"{key}: {getattr(device, key) or '—'}" for key in fields)
+            Change.objects.create(device=device, actor=request.user, before=f'API — {before}', after=after)
     except ValidationError as exc:
         messages = list(exc.messages)
         status = 409 if any('has changed since' in message for message in messages) else 400
         return JsonResponse({'detail': '; '.join(messages)}, status=status)
-    after = '; '.join(f"{key}: {getattr(device, key) or '—'}" for key in fields)
-    Change.objects.create(device=device, actor=request.user, before=f'API — {before}', after=after)
     return JsonResponse(serialize_device(device))
 
 
@@ -251,12 +258,15 @@ def device_address_create(request, asset_id):
     address = Address(device=device, ip=payload.get('ip') or None, mac=payload.get('mac', ''),
                       role=payload.get('role') or 'management')
     try:
-        address.full_clean()  # also normalises the IP before it is compared
-        if address.ip and not payload.get('allow_duplicate_ip'):
-            holders = other_holders([address.ip], device.pk)
-            if holders:
-                return duplicate_ip_response(address.ip, holders)
-        address.save()
+        with transaction.atomic():
+            # Locked so that two requests cannot both pass the checks.
+            Device.objects.select_for_update().filter(pk=device.pk).first()
+            address.full_clean()  # also normalises the IP before it is compared
+            if address.ip and not payload.get('allow_duplicate_ip'):
+                holders = other_holders([address.ip], device.pk)
+                if holders:
+                    return duplicate_ip_response(address.ip, holders)
+            address.save()
     except ValidationError as exc:
         return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
     return JsonResponse({'id': address.pk, 'ip': address.ip, 'mac': address.mac or None, 'role': address.role},

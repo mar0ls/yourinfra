@@ -14,7 +14,7 @@ from django.core.files import locks
 from django.utils import timezone
 
 # Failures before a lockout. The wider two are higher so that a few typos by several people do not trip them.
-LIMITS = {'pair': 5, 'address': 20, 'account': 20}
+LIMITS = {'pair': 5, 'address': 20, 'account': 20, 'code': 5, 'confirm': 5}
 BASE_LOCKOUT_SECONDS = 30
 MAX_LOCKOUT_SECONDS = 15 * 60
 STATE_TTL_SECONDS = MAX_LOCKOUT_SECONDS * 4
@@ -50,11 +50,11 @@ def keys(address, username):
 
 
 @contextmanager
-def _exclusive():
+def exclusive(name='signin'):
     """One counter update at a time, across all worker processes."""
     folder = Path(settings.CACHE_DIR)
     folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / 'signin.lock', 'ab') as handle:
+    with open(folder / f'{name}.lock', 'ab') as handle:
         locks.lock(handle, locks.LOCK_EX)
         try:
             yield
@@ -69,7 +69,7 @@ def _state(key):
 def reserve(attempt):
     """Count an attempt. Returns (seconds to wait, scopes it locked); a wait of 0 means it may proceed."""
     now = timezone.now().timestamp()
-    with _exclusive():
+    with exclusive():
         states = {scope: _state(key) for scope, key in attempt.items()}
         wait = max(state['locked_until'] for state in states.values()) - now
         if wait > 0:
@@ -91,7 +91,7 @@ def succeeded(attempt, locked):
     The address and account counters are not cleared, otherwise signing in to one account would allow unlimited
     guesses at others.
     """
-    with _exclusive():
+    with exclusive():
         cache.delete(attempt['pair'])
         for scope in ('address', 'account'):
             state = _state(attempt[scope])
@@ -100,3 +100,15 @@ def succeeded(attempt, locked):
             else:
                 state['attempts'] = max(state['attempts'] - 1, 0)
             cache.set(attempt[scope], state, STATE_TTL_SECONDS)
+
+
+def forget(attempt):
+    """Clear counters that belong to one account only, after it proved itself."""
+    with exclusive():
+        for key in attempt.values():
+            cache.delete(key)
+
+
+def for_account(scope, user):
+    """A counter for guesses made from within one account: one-time codes and password confirmations."""
+    return {scope: f'signin:{scope}:{user.pk}'}

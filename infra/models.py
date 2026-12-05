@@ -338,3 +338,23 @@ class AuditEntry(models.Model):
 
     def __str__(self):
         return f'{self.get_action_display()} {self.kind}: {self.label}'
+
+
+class TwoFactor(models.Model):
+    """The authenticator secret of an account. It is in force once `confirmed` is set."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='two_factor')
+    secret = models.TextField(editable=False)  # encrypted, see infra.crypto
+    confirmed = models.DateTimeField(null=True, blank=True)
+    last_step = models.BigIntegerField(default=0)  # time step of the last code used
+
+    class Meta:
+        verbose_name = 'two-factor sign-in'
+        verbose_name_plural = 'two-factor sign-ins'
+
+    def __str__(self):
+        return str(self.user)
+
+
+class RecoveryCode(models.Model):
+    two_factor = models.ForeignKey(TwoFactor, on_delete=models.CASCADE, related_name='recovery_codes')
+    code_hash = models.CharField(max_length=64)

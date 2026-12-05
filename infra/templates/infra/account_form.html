@@ -17,12 +17,13 @@
       {% include 'infra/_field.html' with field=form.is_active %}
       {% if form.is_staff %}{% include 'infra/_field.html' with field=form.is_staff %}{% endif %}
       {% if form.is_superuser %}{% include 'infra/_field.html' with field=form.is_superuser %}{% endif %}
+      {% if form.reset_two_factor %}{% include 'infra/_field.html' with field=form.reset_two_factor %}{% endif %}
     </div>
     <div class="form-grid">
       {% include 'infra/_field.html' with field=form.password1 %}
       {% include 'infra/_field.html' with field=form.password2 %}
     </div>
-    <p class="muted">{% if creating %}A password is required; the account holder can change it after signing in.{% else %}Leave both password fields blank to keep the current password.{% endif %}</p>
+    <p class="muted">{% if creating %}A password is required; the account holder can change it after signing in.{% else %}Leave both password fields blank to keep the current password. A new password signs the account out and revokes its API tokens.{% endif %}</p>
   </section>
   <section class="panel" aria-labelledby="account-permissions">
     <h2 id="account-permissions">Permissions</h2>

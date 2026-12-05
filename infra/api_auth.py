@@ -1,9 +1,11 @@
 import hashlib
 from functools import wraps
 
+from django.conf import settings
 from django.http import JsonResponse
 from django.utils import timezone
 
+from . import ratelimit
 from .models import ApiToken
 
 PAGE_SIZE = 50
@@ -25,12 +27,32 @@ def authenticate_token(request):
     return token.user
 
 
+def revoke_on_password_change(sender, instance, created, raw, update_fields, **kwargs):
+    """A new or disabled password ends the account's API tokens, as it ends its other sessions."""
+    if created or raw or (update_fields and 'password' not in update_fields):
+        return
+    # set_password keeps the raw value until the save is done. A hash upgraded at sign-in does not.
+    if instance._password is None and instance.has_usable_password():
+        return
+    for token in ApiToken.objects.filter(user=instance):
+        token.delete()  # one by one, so that each removal is audited
+
+
 def api_login_required(view):
     @wraps(view)
     def wrapper(request, *args, **kwargs):
+        who = ratelimit.identity(request)
+        wait = ratelimit.exceeded('api-refused', who, settings.API_FAILURE_LIMIT, 300)
+        if wait:
+            return ratelimit.too_many(request, wait)
         user = authenticate_token(request)
         if user is None:
+            if request.META.get('HTTP_AUTHORIZATION'):
+                ratelimit.hit('api-refused', who, settings.API_FAILURE_LIMIT, 300)
             return JsonResponse({'detail': 'The Authorization header must start with the word Token, followed by the API key value.'}, status=401)
+        wait = ratelimit.hit('api', user.pk, settings.API_RATE_LIMIT)
+        if wait:
+            return ratelimit.too_many(request, wait)
         request.user = user
         return view(request, *args, **kwargs)
     return wrapper

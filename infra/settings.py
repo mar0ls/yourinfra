@@ -28,7 +28,8 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.common.CommonMiddleware', 'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware', 'infra.audit.AuditMiddleware',
-    'infra.security.SecurityHeaders',
+    'infra.security.SecurityHeaders', 'infra.security.WriteConflicts', 'infra.ratelimit.RateLimit',
+    'infra.two_factor.TwoFactorGate',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -38,7 +39,10 @@ TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP
                                                   'django.contrib.messages.context_processors.messages',
                                                   'infra.security.connection']}}]
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3',
-                         'NAME': os.getenv('YOURINFRA_DB', str(BASE_DIR / 'yourinfra.sqlite3'))}}
+                         'NAME': os.getenv('YOURINFRA_DB', str(BASE_DIR / 'yourinfra.sqlite3')),
+                         # A transaction takes the write lock when it starts and others wait for it. Taking it
+                         # later fails at once with "database is locked" when two requests write together.
+                         'OPTIONS': {'transaction_mode': 'IMMEDIATE', 'timeout': 20}}}
 if os.getenv('POSTGRES_HOST'):
     DATABASES['default'] = {'ENGINE': 'django.db.backends.postgresql', 'HOST': os.environ['POSTGRES_HOST'],
                             'NAME': os.getenv('POSTGRES_DB', 'yourinfra'), 'USER': os.getenv('POSTGRES_USER', 'yourinfra'),
@@ -53,13 +57,36 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # File-based so that all gunicorn workers share the sign-in throttle.
 CACHE_DIR = os.getenv('YOURINFRA_CACHE_DIR', str(BASE_DIR / 'var' / 'cache'))
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache', 'LOCATION': CACHE_DIR,
-                      'OPTIONS': {'MAX_ENTRIES': 10_000}}}
+                      'OPTIONS': {'MAX_ENTRIES': 10_000}},
+          # Separate, so that culling request counters never drops a sign-in lockout.
+          'limits': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+                     'LOCATION': os.path.join(CACHE_DIR, 'limits'), 'OPTIONS': {'MAX_ENTRIES': 5_000}}}
+
+
+def _count(name, default):
+    try:
+        value = int(os.getenv(name, '') or default)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f'{name} must be a number.') from exc
+    if value < 0:
+        raise ImproperlyConfigured(f'{name} cannot be negative.')
+    return value
+
+
+# Requests per minute; 0 turns a limit off.
+RATE_LIMIT = _count('YOURINFRA_RATE_LIMIT', 600)                # per client address
+API_RATE_LIMIT = _count('YOURINFRA_API_RATE_LIMIT', 120)        # per API account
+ASSISTANT_RATE_LIMIT = _count('YOURINFRA_ASSISTANT_RATE_LIMIT', 20)  # questions per account
+API_FAILURE_LIMIT = 20                                          # refused tokens per address in five minutes
+REQUIRE_TWO_FACTOR = os.getenv('YOURINFRA_REQUIRE_2FA') == '1'
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {'line': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
     'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'line'}},
-    'loggers': {'infra': {'handlers': ['console'], 'level': 'INFO', 'propagate': False}},
+    'loggers': {'infra': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+                # Without this, an unhandled error leaves no trace when DEBUG is off.
+                'django.request': {'handlers': ['console'], 'level': 'ERROR', 'propagate': False}},
 }
 USE_TZ = True
 LANGUAGE_CODE = 'en'

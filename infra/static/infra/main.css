@@ -369,6 +369,13 @@ input[type=file] { margin-bottom: var(--space-3); }
 .assistant-dock-content .assistant-layout { display: block; }
 .assistant-dock-content h1 { font-size: 1.15rem; }
 
+/* Two-factor set-up: the code is always dark on white so that cameras read it. */
+.totp-qr { display: inline-block; background: #fff; padding: var(--space-2); border-radius: var(--radius-small); }
+.totp-qr svg { display: block; width: 12rem; height: 12rem; }
+.totp-key { font-size: 1rem; }
+.recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-2); padding: 0; list-style: none; }
+section.narrow { max-width: 44rem; }
+
 /* Sign-in and error pages */
 .login-screen { width: 100%; max-width: 24rem; }
 .login-brand { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }

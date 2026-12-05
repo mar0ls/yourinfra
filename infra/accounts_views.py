@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
@@ -47,7 +47,8 @@ def form_context(form, *, creating):
 @require_safe
 def accounts(request):
     query = request.GET.get('q', '').strip()[:120]
-    rows = User.objects.order_by('username').prefetch_related('user_permissions__content_type', 'groups__permissions')
+    rows = (User.objects.order_by('username').select_related('two_factor')
+            .prefetch_related('user_permissions__content_type', 'groups__permissions'))
     if query:
         rows = rows.filter(Q(username__icontains=query) | Q(first_name__icontains=query) |
                            Q(last_name__icontains=query) | Q(email__icontains=query))
@@ -58,6 +59,8 @@ def accounts(request):
             1 for permission in account.user_permissions.all() if permission.content_type.app_label == 'infra')
         account.editable = can_manage(request.user, account, actor_permissions)
         account.removable = account.editable and account.pk != request.user.pk
+        record = getattr(account, 'two_factor', None)
+        account.has_two_factor = record is not None and record.confirmed is not None
     return render(request, 'infra/accounts.html', {
         'page': page, 'query': query,
         'query_string': urlencode({'q': query}) if query else '',
@@ -71,11 +74,16 @@ def account_add(request):
     data = request.POST if request.method == 'POST' else None
     form = AccountForm(data, actor=request.user)
     if data is not None and form.is_valid():
-        with transaction.atomic():
-            account = form.save()
-        audit.record('created', account)
-        messages.success(request, f'Account {account.get_username()} added.')
-        return redirect('accounts')
+        try:
+            with transaction.atomic():
+                account = form.save()
+                audit.record('created', account)
+        except IntegrityError:
+            # Taken by another request between validation and the insert.
+            form.add_error('username', 'A user with that username already exists.')
+        else:
+            messages.success(request, f'Account {account.get_username()} added.')
+            return redirect('accounts')
     return render(request, 'infra/account_form.html', form_context(form, creating=True),
                   status=400 if data is not None else 200)
 

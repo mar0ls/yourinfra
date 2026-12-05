@@ -1,0 +1,21 @@
+{% extends 'infra/base.html' %}
+{% block title %}Sign-in code · YourInfra{% endblock %}
+{% block body %}
+<div class="login-screen">
+<section class="panel login-card">
+  <div class="login-brand">{% include 'infra/_logo.html' %}<h1>YourInfra</h1></div>
+  <p class="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+  {% if throttle_error %}
+  <p class="error" role="alert">{{ throttle_error }}</p>
+  {% else %}
+  {% if code_error %}<p class="error" role="alert">{{ code_error }}</p>{% endif %}
+  <form method="post" action="{% url 'login_code' %}">
+    {% csrf_token %}
+    <p><label for="id_code">Code</label><input type="text" name="code" id="id_code" maxlength="64" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus></p>
+    <button class="button primary">Sign in</button>
+  </form>
+  {% endif %}
+  <p><a href="{% url 'login' %}">Back to sign-in</a></p>
+</section>
+</div>
+{% endblock %}

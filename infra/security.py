@@ -1,6 +1,14 @@
-"""Response headers, a request size limit and a connection warning."""
-from django.http import HttpResponse
+"""Response headers, a request size limit, write conflicts and a connection warning."""
+import logging
+
+from django.db import IntegrityError, OperationalError
+from django.http import HttpResponse, JsonResponse
 from django.http.request import split_domain_port
+from django.template.loader import render_to_string
+
+log = logging.getLogger('infra.writes')
+# Fragments of the messages SQLite and PostgreSQL give when another writer was in the way.
+BUSY = ('database is locked', 'database table is locked', 'deadlock detected', 'could not serialize')
 
 MAX_REQUEST_BYTES = 1024 * 1024
 LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '[::1]'}
@@ -35,6 +43,32 @@ class SecurityHeaders:
         response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
         if request.user.is_authenticated and response.get('Content-Type', '').startswith('text/html'):
             response.headers.setdefault('Cache-Control', 'private, no-store')
+        return response
+
+
+class WriteConflicts:
+    """A write that lost a race answers 409 or 503, not 500."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_exception(self, request, exception):
+        if isinstance(exception, IntegrityError):
+            status, message = 409, 'Another change was saved at the same time. Reload and try again.'
+        elif isinstance(exception, OperationalError) and any(text in str(exception).lower() for text in BUSY):
+            status, message = 503, 'The database is busy. Try again in a moment.'
+        else:
+            return None
+        log.warning('write refused status=%s path=%r error=%r', status, request.path, str(exception)[:300])
+        if request.path_info.startswith('/api/'):
+            response = JsonResponse({'detail': message}, status=status)
+        else:
+            response = HttpResponse(render_to_string('conflict.html', {'message': message}), status=status)
+        if status == 503:
+            response['Retry-After'] = '1'
         return response
 
 

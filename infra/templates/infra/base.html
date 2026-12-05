@@ -43,6 +43,7 @@
     </nav>
     <div class="sidebar-foot">
       <a class="nav-button" href="{% url 'password_change' %}"{% if current == 'password_change' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='key' %}<span>Change password</span></a>
+      <a class="nav-button" href="{% url 'two_factor' %}"{% if current == 'two_factor' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='shield' %}<span>Two-factor sign-in</span></a>
       <button type="button" class="nav-button needs-js" id="theme-toggle">{% include 'infra/_icon.html' with name='theme' %}<span id="theme-label">Theme: system</span></button>
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="nav-button">{% include 'infra/_icon.html' with name='logout' %}<span>Sign out</span></button></form>
       <p class="signed-in">Signed in as <strong>{{ user.get_username }}</strong></p>
