@@ -2,5 +2,5 @@ Django>=5.2,<5.3
 psycopg[binary]>=3.2,<4
 gunicorn>=23.0,<24
 whitenoise>=6.7,<7
-qrcode>=7.4,<9
+qrcode>=8.2,<9
 cryptography>=51,<52
