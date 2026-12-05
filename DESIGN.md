@@ -21,6 +21,8 @@ Panels are flat with a border and a one-pixel shadow. Only the search dialog, th
 
 - One primary action per page; row actions are quiet and labelled.
 - Destructive actions have a confirmation page that says what else is lost.
+- A double submit is ignored while the first request is on its way; a refused save scrolls to the first field to fix, and the device form asks before leaving with unsaved changes.
+- Optional browser features (camera scanning, copy buttons) appear only where they work.
 - Errors stay on the form; empty lists explain the next step.
 - Forms refuse to overwrite data changed after they were opened.
 - A duplicate IP is confirmed explicitly.
@@ -33,4 +35,4 @@ Panels are flat with a border and a one-pixel shadow. Only the search dialog, th
 
 Controls are at least 24px; form controls and actions on phones 44px. Not yet tested with a screen reader or an IME.
 
-Deleting devices and racks, and issuing API tokens, are still done in Django administration, which uses the same colours, theme choice, header and sidebar. Accounts, their permissions, two-factor sign-in and the audit log are edited in the application.
+Everything, including removing devices and racks, accounts, API tokens, two-factor sign-in and the audit log, is done in the application. Django administration is optional and uses the same colours, theme choice, header and sidebar.

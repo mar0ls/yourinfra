@@ -35,10 +35,12 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 - Devices with IP and MAC addresses, warranty date, management URL, notes and a change timeline.
 - Racks with front and rear elevation; free units link to "add device here".
 - Ports and cables between devices, VLANs and IP networks with the first unrecorded address.
-- Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, IP, MAC, rack or network.
-- CSV import with a preview, a JSON API with per-user tokens, discovery from DHCP leases, LLDP and Proxmox VE.
-- Printable QR labels for a whole rack, and a JSON or importer-compatible CSV export.
-- Accounts, permissions and the audit log edited in the application; API tokens stay in `/admin/`.
+- Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, vendor, model, location, IP, MAC, rack or network.
+- CSV import with a preview and CSV or JSON export, from the application; the CSV carries rack position, warranty, notes and a MAC.
+- A JSON API with per-user tokens, created on the API tokens page. Discovery from DHCP leases, LLDP and Proxmox VE.
+- Printable QR labels for a whole rack; a phone can scan barcodes into the search and identifier fields.
+- Port ranges such as `ether[1-24]`, dated notes added from the device page, moving a device by picking a free unit on the rack view.
+- Accounts, permissions and the audit log edited in the application.
 - Two-factor sign-in with an authenticator app and recovery codes, optional or required for everyone.
 - Sign-in, API and request limits, and backups encrypted with a passphrase.
 - An overview that points out expired warranties, duplicate addresses, devices without a location and ports without a cable, with an optional ntfy or e-mail digest.
@@ -52,7 +54,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.0.1
+  mar0ls/yourinfra:0.0.2
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -61,7 +63,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.0.1
+    image: mar0ls/yourinfra:0.0.2
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -133,7 +135,14 @@ python manage.py runserver 127.0.0.1:8000
 
 ## Using it
 
-Devices, addresses, racks, ports, cables, services, VLANs, networks and accounts are edited in the application. API keys and deleting devices or racks are handled in `/admin/`.
+Everything is edited in the application: devices, addresses, racks, ports, cables, services, VLANs, networks, accounts and API tokens. `/admin/` is optional.
+
+- **Removing a device** also removes its addresses, ports, cables (from the other device too), monitored services and timeline. The confirmation page lists what goes, and the audit log keeps a record of the removal. It needs `delete_device` and, for what the device has, `delete_networkport`, `delete_networklink` and `delete_service`. A rack is removed once it is empty.
+- **Moving a device:** "Pick a free unit on the rack view" on the device form shows the rack with the units where the device fits, counting its height and face; the chosen one is filled into the form.
+- **Notes:** "Add a note" on the device page appends a line with the date and your name, without opening the form.
+- **Ports:** a name with a range in brackets, such as `ether[1-24]` or `Gi0/[01-48]`, adds up to 96 ports at once. When recording a cable, the form suggests the ports of the device at the other end and says which are taken.
+- **Scanning:** on a phone with a browser that can read codes (Chrome on Android, for example) and over HTTPS, the search page and the asset ID, serial, Service Tag and MAC fields get a "Scan" button. A scanned label of this application opens the device.
+
 
 - Device list filters are kept in the URL, so a view can be bookmarked. Saving from a filtered list returns to it.
 - A complete IP address matches exactly; longer addresses starting with it are listed separately. A fragment such as `192.0.2.` matches the start of addresses.
@@ -143,13 +152,16 @@ Devices, addresses, racks, ports, cables, services, VLANs, networks and accounts
 - "Free" addresses are only unrecorded ones. DHCP ranges, gateways and undocumented hosts are unknown to the application.
 - A VLAN used by a network or port cannot be removed. Removing a network keeps the addresses on their devices.
 - The overview links every warning to a filtered device list: expired or ending warranty, duplicate IPs, devices without a location and ports without a cable.
-- The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page. A rack can print one label per device at `/racks/<id>/labels/`.
+- The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page. A rack can print one label per device at `/racks/<id>/labels/`. The codes use `YOURINFRA_PUBLIC_URL` when it is set, otherwise the address the page was opened with; the labels page warns when that is `localhost`.
+- Asset IDs are unique regardless of letter case. MAC addresses are accepted with colons, dashes, dots or no separators.
 
 The device timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API writes, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down.
 
-The audit log at `/audit/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service, account or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values.
+The audit log at `/audit/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service, account or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values, and can be filtered by account or record, source, action, type and date. Entries for devices and racks that still exist link to them; a device page links to its entries.
 
 ## Export and backup
+
+"Export" in the sidebar downloads the inventory as CSV (needs `view_device`) or JSON (needs permission to view everything it contains). The same is available on the host:
 
 ```sh
 python manage.py export_inventory --format json --output /data/inventory.json
@@ -167,8 +179,16 @@ python manage.py backup_db /data/backup.sqlite3.enc   # asks for a passphrase
 export YOURINFRA_BACKUP_PASSPHRASE='...'                 # for cron, keep it in a file only root can read
 docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py backup_db /data/backup.sqlite3.enc --force
 docker compose cp app:/data/backup.sqlite3.enc ./
-docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py decrypt_backup - - < backup.sqlite3.enc > backup.sqlite3
 ```
+
+To restore, `restore_db` decrypts the backup, checks its integrity and that it is a YourInfra database, copies the current database next to it as `yourinfra.sqlite3.before-restore-<time>`, and only then replaces it. A wrong passphrase or a damaged file changes nothing. Restart the application afterwards, so that an older backup is migrated:
+
+```sh
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py restore_db - --replace < backup.sqlite3.enc
+docker compose restart app
+```
+
+`decrypt_backup - - < backup.sqlite3.enc > backup.sqlite3` gives the plain SQLite file, for example to inspect it.
 
 With PostgreSQL encrypt the dump on its way out (`set -o pipefail`, so that a failed dump is noticed):
 
@@ -195,12 +215,17 @@ Operators need Django permissions, not `staff` status.
 | CSV import | `view_device`, `add_device`, `add_address`; `change_device` to fill in existing devices |
 | Accounts | `auth.view_user`, `auth.add_user`, `auth.change_user`, `auth.delete_user`; without administrator status only accounts and permissions no wider than one's own |
 | Audit log | `view_auditentry` |
+| Export | `view_device` for CSV; JSON also `view_rack`, `view_subnet`, `view_vlan`, `view_networkport`, `view_networklink`, `view_service` |
+| Removing devices and racks | `delete_device` (and the `delete_` permissions of the ports, cables and services it has); `delete_rack` |
+| Own API tokens | `add_apitoken` to create; revoking one's own needs nothing |
 
 ## CSV import
 
-UTF-8, comma or semicolon separated, at most 200 rows and 64 KiB. `asset_id` and `name` are required; `vendor`, `model`, `serial`, `service_tag`, `location`, `ip` and `role` are optional. A template with a column reference is in [`examples/`](examples/README.md) and on the import page.
+UTF-8, comma or semicolon separated, at most 200 rows and 64 KiB. `asset_id` and `name` are required. Optional: `vendor`, `model`, `serial`, `service_tag`, `location`, `rack` (as shown on the racks page, `location / name`, or the name alone if it is unique), `start_u`, `height_u`, `face`, `warranty_until` (`2027-03-31` or `31.03.2027`), `management_url`, `notes`, and one address as `ip`, `mac` and `role`. The CSV export has the same columns, so a file can be exported, edited and imported again; values that a spreadsheet would treat as a formula are exported with a leading apostrophe, which the import removes. A template with a column reference is in [`examples/`](examples/README.md) and on the import page.
 
-Rows are matched by asset ID, serial number or Service Tag. The preview lists new devices and the empty fields to be filled; stored values are never overwritten. Conflicting identifiers stop the import, and data changed after the preview requires a new preview.
+Column names may be in any letter case, and empty rows are skipped. A file that is not UTF-8 is refused; in a spreadsheet choose "CSV UTF-8". Every refused row is reported with its column and value.
+
+Rows are matched by asset ID, serial number or Service Tag. An existing device is placed in a rack only if it has no position yet. The preview lists new devices and the empty fields to be filled; stored values are never overwritten, and the preview names the ones that differ from the file. Conflicting identifiers stop the import, and data changed after the preview requires a new preview.
 
 ## Network discovery
 
@@ -292,18 +317,20 @@ Set `YOURINFRA_NTFY_URL` (and optionally `YOURINFRA_NTFY_TOKEN`) for ntfy: the d
 
 ## API
 
+"API tokens" at the foot of the sidebar lists your tokens, revokes them and, with the permission "Can add API token" (`add_apitoken`), creates one after asking for your password. The token is shown once; only its hash is stored. An administrator can also issue one on the host:
+
 ```sh
 python manage.py create_api_token <user> --name=<label>   # printed once, valid 365 days (--days, --no-expiry)
 curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/
 ```
 
-A token has the permissions of its user and expires after the chosen time. A new password for the account revokes its tokens; single tokens are deleted in `/admin/`. Tokens do not ask for a second factor, so keep them like passwords.
+A token has the permissions of its user and expires after the chosen time. A new password for the account revokes its tokens; other accounts' tokens are deleted in `/admin/`. Tokens do not ask for a second factor, so keep them like passwords.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/v1/token/` | User and permissions of the token |
 | `GET /api/v1/devices/` (`?asset_id=`) | List devices |
-| `POST /api/v1/devices/` | Create a device; `asset_id` required |
+| `POST /api/v1/devices/` | Create a device; `asset_id` and `name` required |
 | `GET`, `PATCH /api/v1/devices/<asset_id>/` | Read or change a device |
 | `POST /api/v1/devices/<asset_id>/addresses/` | Add an address: `ip`, `mac`, `role` |
 | `GET`, `POST /api/v1/devices/<asset_id>/ports/` | List or add a port; `vlan` may be null |
@@ -316,7 +343,9 @@ A token has the permissions of its user and expires after the chosen time. A new
 
 Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`. Ports and cables use the same `view_device`, `view_networkport` and `view_networklink` combination as the application; VLANs need `view_device`, `view_subnet` and `view_vlan`. Removing a port that has a cable also needs `delete_networklink`.
 
-Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` on a device, port or VLAN requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. A port name is unique on its device, ignoring case; a busy port or a VLAN in use answers `409`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`. Over the request limit the answer is `429` with `Retry-After`; a write that lost a race with another answers `409`, or `503` if the database stayed busy.
+Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. A list refuses query parameters it does not know, and a `page` that is not a whole number from 1, with `400`. `PATCH` on a device, port or VLAN requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. A port name is unique on its device, ignoring case; a busy port or a VLAN in use answers `409`. Writable device fields: `asset_id` (only when creating), `name`, `vendor`, `model`, `serial`, `service_tag`, `location`, `rack` (ID), `start_u`, `height_u`, `face` (`front`, `rear`, `both`), `management_url` and `warranty_until` (`YYYY-MM-DD`); `rack` and `start_u` are set or cleared together. Notes are not part of the API. `next` and `previous` are relative URLs; ports can be filtered with `?vlan=`.
+
+Every error is a JSON object with `detail`; a validation error names the field, as in `name: This field cannot be blank.` Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`. Over the request limit the answer is `429` with `Retry-After`; a write that lost a race with another answers `409`, or `503` if the database stayed busy.
 
 ## Assistant
 
@@ -351,12 +380,12 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 | `YOURINFRA_NTFY_URL`, `YOURINFRA_NTFY_TOKEN` | `notify_attention` over ntfy |
 | `YOURINFRA_NOTIFY_EMAIL_TO`, `YOURINFRA_NOTIFY_FROM` | `notify_attention` by e-mail (comma separated recipients) |
 | `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
-| `YOURINFRA_PUBLIC_URL` | Base address used in digest links |
+| `YOURINFRA_PUBLIC_URL` | Base address used in digest links and in the QR codes of labels and field cards |
 | `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant |
 
 ## Accounts and sign-in
 
-Accounts and their permissions are edited under `/accounts/` with the matching `auth.*_user` permission. An administrator can manage everything. Anyone else can give out only permissions they hold, and can manage only accounts that hold nothing they lack and are not staff or administrators. The last active administrator cannot be disabled or removed, you cannot disable or remove yourself, and your own password is changed under "Change password". API tokens remain in `/admin/`; disabling an account stops its tokens immediately. Everyone changes their own password under "Change password".
+Accounts and their permissions are edited under `/accounts/` with the matching `auth.*_user` permission. An administrator can manage everything. Anyone else can give out only permissions they hold, and can manage only accounts that hold nothing they lack and are not staff or administrators. The last active administrator cannot be disabled or removed, you cannot disable or remove yourself, and your own password is changed under "Change password". Account management itself (`auth.view_user`, `add_user`, `change_user`, `delete_user`) can be granted on the same page. A new password set by a manager also lifts a sign-in lockout of the account, and the audit log says what an account edit changed (enabled, disabled, new password, permissions, details). Each account manages its own API tokens; disabling an account stops its tokens immediately. Everyone changes their own password under "Change password".
 
 The audit log at `/audit/` is read-only and needs `view_auditentry`.
 
@@ -392,7 +421,7 @@ YOURINFRA_DEBUG=1 python manage.py check
 YOURINFRA_DEBUG=1 python manage.py makemigrations --check --dry-run
 ```
 
-Work happens on `dev` and is merged into `main`. CI runs on pushes to `main` and on pull requests: tests on SQLite and PostgreSQL, and a Docker build with a health check.
+Work happens on `dev` and is merged into `main`. CI runs on pushes to `main` and on pull requests: tests on SQLite and PostgreSQL, a package audit, and a Docker build with an image scan and a health check. A `v*` tag on `main` whose version matches the manual and the Compose example also publishes the image to Docker Hub and creates a GitHub release with the manual.
 
 ## License
 

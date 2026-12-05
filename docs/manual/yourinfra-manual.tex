@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.0.1}
+\newcommand{\appversion}{0.0.2}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{5 December 2026}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.0.1
+  mar0ls/yourinfra:0.0.2
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.0.1
+    image: mar0ls/yourinfra:0.0.2
     restart: unless-stopped
     ports:
       - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"
@@ -200,7 +200,7 @@ and allow only the proxy to connect to it. Publishing plain HTTP with \texttt{YO
 acceptable only on a network where you trust every device. A page opened over plain HTTP from another computer
 shows a warning.
 
-\subsection{Backup, restore and upgrade}
+\subsection{Backup, restore and upgrade}\label{sec:backup}
 
 Back up while the application runs. The backup is encrypted with a passphrase of at least 12 characters, which
 the command asks for; without it nothing can be restored.
@@ -223,40 +223,36 @@ writes a timestamped file next to the database; \texttt{--force} replaces an exi
 online backup API, checks the copy and encrypts it (scrypt and AES-256-GCM). \texttt{--plain} writes an
 unencrypted SQLite file, which contains the whole inventory and password hashes.
 
-\texttt{export\_inventory} writes the inventory for inspection or for moving it to another installation. JSON is
-complete but cannot be imported back; CSV uses the import columns and can be imported again, with one address per
-device and the import limits of 200 rows and 64\,KiB. The CSV is not escaped against spreadsheet formula
-injection, so check it before opening it in a spreadsheet.
+\texttt{export\_inventory} writes the inventory for inspection or for moving it to another installation, like
+\ui{Export} in the application. JSON is complete but cannot be imported back; CSV uses the import columns and can
+be imported again, with one address per device and the import limits of 200 rows and 64\,KiB.
 
 \begin{lstlisting}
 docker compose exec app python manage.py export_inventory --format json --output /data/inventory.json
 docker compose cp app:/data/inventory.json ./
 \end{lstlisting}
 
-Restoring replaces everything recorded since the backup. First decrypt it:
+Restoring replaces everything recorded since the backup. To look at a backup without restoring it, decrypt it:
 
 \begin{lstlisting}
 docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app \
   python manage.py decrypt_backup - - < backup.sqlite3.enc > backup.sqlite3
 \end{lstlisting}
 
-Then put it in place, and delete the decrypted file afterwards:
+\texttt{restore\_db} restores in one step. It decrypts the backup, checks its integrity and that it is a
+YourInfra database, copies the current database next to it as
+\texttt{yourinfra.sqlite3.before-restore-<time>}, and only then replaces it. A wrong passphrase or a damaged file
+changes nothing. \texttt{--replace} confirms that everything recorded since the backup is lost. Restart the
+application afterwards, so that an older backup is migrated:
 
 \begin{lstlisting}
-docker compose stop app
-docker compose run --rm -T --no-deps --entrypoint sh app \
-  -c 'cat > /data/yourinfra.sqlite3' < backup.sqlite3
-docker compose start app
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app \
+  python manage.py restore_db - --replace < backup.sqlite3.enc
+docker compose restart app
 \end{lstlisting}
 
-With a container started from the published image, restore like this:
-
-\begin{lstlisting}
-docker stop yourinfra
-docker run --rm -i -v yourinfra-data:/data --entrypoint sh mar0ls/yourinfra:0.0.1 \
-  -c 'cat > /data/yourinfra.sqlite3' < backup.sqlite3
-docker start yourinfra
-\end{lstlisting}
+With a container started from the published image use \texttt{docker exec -i} and \texttt{docker restart
+yourinfra} instead. \texttt{decrypt\_backup} above gives the plain file for inspection; delete it afterwards.
 
 To upgrade, make a backup first. With Compose, fetch the new release and run
 \texttt{docker compose up -d --build}. With the published image, remove the container (not the volume) and run it
@@ -297,7 +293,8 @@ inventory shows the first steps instead.
 \subsection{Search}
 
 Press \ui{Ctrl K} (\ui{Cmd K} on a Mac) or click the search field. Search finds devices by name, asset ID,
-serial number, Service Tag, IP or MAC address, and also racks and networks.
+serial number, Service Tag, vendor, model, location, IP or MAC address, and also racks and networks. Letter
+case is ignored, also in letters such as \texttt{Ż} and \texttt{ż}.
 
 \begin{itemize}
   \item A complete IP address shows the exact match first, then addresses that merely start with it.
@@ -322,6 +319,10 @@ screen the sidebar becomes the \ui{Menu} button and tables become cards.
   \caption{On a phone: the device list and the menu.}
 \end{figure}
 
+On a phone whose browser can read codes (Chrome on Android, for example) and over HTTPS, the search page and the
+asset ID, serial number, Service Tag and MAC fields have a \ui{Scan} button that reads a barcode or QR code with
+the camera. A scanned label of this application opens the device. Elsewhere the button is not shown.
+
 \section{Devices}
 
 \subsection{The list}
@@ -342,20 +343,24 @@ The tabs are \ui{Overview}, \ui{Ports and links}, \ui{Timeline} and \ui{Field ca
 address is worked out from the networks you defined, and an address recorded elsewhere is marked \ui{Also on}.
 Copy buttons appear when the page is opened over HTTPS or from the computer that runs it.
 
+\ui{Add a note}, below the notes, appends a line with the date and your name without opening the form, which
+suits a phone in front of the rack. \ui{Audit log} lists the entries that mention the device.
+
 \subsection{Adding and editing}
 
 Choose \ui{Add device}, or \ui{Edit device} on a device page. Asset ID and name are required, and the asset ID
-must be unique. Then fill in what you know: vendor, model, serial number, Service Tag, position, management
+must be unique regardless of letter case. Then fill in what you know: vendor, model, serial number, Service Tag, position, management
 address (iDRAC, iLO, IPMI), warranty end and notes.
 
 \shot[0.86\linewidth]{device-edit}{Editing a device and its addresses.}
 
 \textbf{Position.} Pick a rack, the lowest unit the device occupies, its height and the face (front, rear or
-both), or leave the rack empty and describe the location. A position outside the rack or overlapping another
+both), or leave the rack empty and describe the location. Choosing a rack clears the location outside it. A position outside the rack or overlapping another
 device is refused.
 
 \textbf{Addresses.} Each row needs an IP or a MAC address and has a role (\texttt{management} unless you change
-it). \ui{Add another address} adds a row; tick \ui{Remove} to delete one. To use an unrecorded address, pick a
+it). A MAC address may be typed with colons, dashes, dots or no separators, as printed on labels; it is stored
+as \texttt{aa:bb:cc:dd:ee:ff}. \ui{Add another address} adds a row; tick \ui{Remove} to delete one. To use an unrecorded address, pick a
 network and click \ui{Fill first free IP}.
 
 \shot[0.8\linewidth]{free-address}{A free address filled in, not yet saved.}
@@ -381,15 +386,20 @@ API, and the moments a monitored service went down or came back. Creating a devi
 
 \subsection{Field card}
 
-A compact page for printing or for a phone in the server room. Its QR code opens the device page. The code holds
-the address you were using when you opened the card, so open it under the name your phone can reach.
+A compact page for printing or for a phone in the server room. Its QR code opens the device page, at
+\texttt{YOURINFRA\_PUBLIC\_URL} when that is set and otherwise at the address you were using when you opened the
+card. Without the setting, open the card under the name your phone can reach.
 
 \shot[0.72\linewidth]{field-card}{A field card.}
 
 \subsection{Removing a device}
 
-Devices are removed in \ui{Administration}. A device is protected, and cannot be removed, once it has timeline
-entries, monitored services or recorded cables. Keep such a device and note in its location that it is retired.
+\ui{Remove} on a device page lists what goes with the device: its addresses, ports, cables (also from the device
+at the other end, whose timeline notes it), monitored services with their measurements, and its timeline. The
+audit log keeps a record of the removal. Besides \perm{delete\_device} it needs the permission to remove each of
+those that the device has. If the device changed after the page was opened, nothing is removed.
+
+\shot[0.7\linewidth]{device-delete}{Removing a device and what goes with it.}
 
 \section{Racks}
 
@@ -400,11 +410,19 @@ A rack cannot be made shorter than its highest device.
 
 \shot[0.76\linewidth]{rack}{Front and rear of a rack. The dot shows the state of the device's services.}
 
-Click a free unit to add a device with the rack, unit and face already filled in. Only an empty rack can be
-removed, in \ui{Administration}.
+Click a free unit to add a device with the rack, unit and face already filled in. \ui{Remove} removes an empty
+rack.
+
+To move a device, choose \ui{Pick a free unit on the rack view} next to the rack on its form. The rack opens with
+\ui{Place here} on every unit where the device fits, counting its height and face. The chosen unit is filled into
+the form, and the device moves when you save it.
+
+\shot[0.6\linewidth]{rack-place}{Picking a unit for a device.}
 
 \ui{Print labels} opens one label per device, ordered by unit, with a QR code that opens the device page. Use the
-browser's print dialog; the navigation and page heading are left out.
+browser's print dialog; the navigation and page heading are left out. The codes use \texttt{YOURINFRA\_PUBLIC\_URL}
+when it is set, otherwise the address the page was opened with. The page says which address that is and warns
+when phones could not open it, such as \texttt{localhost}.
 
 \shot[0.82\linewidth]{rack-labels}{Labels for the devices of a rack.}
 
@@ -431,8 +449,12 @@ must be written as its network address: \texttt{192.0.2.0/24}, not \texttt{192.0
 \shot[0.82\linewidth]{ports}{Ports of a switch and the services on its direct neighbours.}
 
 On \ui{Ports and links}, \ui{Add port} records a port, optionally with an access VLAN, and the device and port
-at the other end of the cable. A remote port that does not exist yet is created. A port holds one cable.
+at the other end of the cable. Once that device is chosen, the port field suggests its ports and says which are
+connected. A remote port that does not exist yet is created, and the message says so. A port holds one cable.
 Removing a port also removes its cable, after a confirmation.
+
+A port name with a range in brackets adds several ports at once: \texttt{ether[1-24]} adds \texttt{ether1} to
+\texttt{ether24}, and \texttt{Gi0/[01-48]} keeps the leading zero. A range has at most 96 ports and no cable.
 
 \shot[0.78\linewidth]{port-form}{Editing a port.}
 
@@ -478,17 +500,33 @@ measurement together with its state.
 
 \begin{enumerate}
   \item Download the template and replace the example rows. Use UTF-8 with commas or semicolons, at most
-        200 rows and 64\,KiB.
+        200 rows and 64\,KiB. In a spreadsheet choose \ui{CSV UTF-8}. Empty rows are skipped, and column names
+        may be in any letter case.
   \item \texttt{asset\_id} and \texttt{name} are required. Optional columns: \texttt{vendor}, \texttt{model},
-        \texttt{serial}, \texttt{service\_tag}, \texttt{location}, \texttt{ip}, \texttt{role}.
-  \item Upload the file and read the preview. Nothing has been written yet.
+        \texttt{serial}, \texttt{service\_tag}, \texttt{location}, the position as \texttt{rack} (as shown on
+        the racks page, or the name alone if it is unique), \texttt{start\_u}, \texttt{height\_u} and
+        \texttt{face}, \texttt{warranty\_until} (\texttt{2027-03-31} or \texttt{31.03.2027}),
+        \texttt{management\_url}, \texttt{notes}, and one address as \texttt{ip}, \texttt{mac} and \texttt{role}.
+  \item Upload the file and read the preview. Nothing has been written yet. Every refused row is listed with
+        its column and value, and the preview names stored values that differ from the file and are kept.
   \item Click \ui{Approve import} within ten minutes. Duplicate addresses need an extra tick.
 \end{enumerate}
 
 \shot[0.86\linewidth]{import-preview}{The preview of an import with one duplicate address.}
 
 Rows are matched to existing devices by asset ID, serial number or Service Tag. An import adds devices and fills
-empty fields; it never overwrites a stored value. Identifiers that point to different devices stop the import.
+empty fields, and places a device that has no rack position yet; it never overwrites a stored value. Identifiers
+that point to different devices stop the import, and so does a rack position taken by another device or row.
+
+\section{Export}
+
+\ui{Export} downloads the inventory. The CSV has the columns of the import, one address per device, so it can be
+edited and imported again. Spreadsheets open it as UTF-8, and a value that a spreadsheet would run as a formula
+starts with an apostrophe, which the import removes. The JSON holds racks, VLANs, networks, devices with all
+their addresses, ports and services, and cables, but no accounts, tokens or history; it needs permission to view
+all of them. \texttt{export\_inventory} (section~\ref{sec:backup}) writes the same files on the host.
+
+\shot[0.72\linewidth]{export}{The export page.}
 
 \section{Network discovery}
 
@@ -613,10 +651,16 @@ Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state
 
 \section{API}
 
-An administrator issues a token for an account. It is shown once and has that account's permissions. It expires
-after 365 days; \texttt{--days} changes that and \texttt{--no-expiry} removes the limit. A new password for the
-account revokes its tokens; single tokens are deleted in \ui{Administration}. A token does not ask for a second
-factor, so keep it like a password.
+\ui{API tokens}, at the foot of the sidebar, lists your tokens and revokes them. With the permission
+\perm{add\_apitoken} it also creates one, valid for 30, 90 or 365 days or without expiry, after asking for your
+password. The token is shown once and has your permissions; only its hash is stored. A new password for the
+account revokes its tokens; other accounts' tokens are deleted in \ui{Administration}. A token does not ask for a
+second factor, so keep it like a password.
+
+\shot[0.8\linewidth]{tokens}{A new token, shown once.}
+
+An administrator can also issue a token on the host. It expires after 365 days; \texttt{--days} changes that and
+\texttt{--no-expiry} removes the limit.
 
 \begin{lstlisting}
 docker compose exec app python manage.py create_api_token alex --name=scripts
@@ -629,7 +673,7 @@ curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/SRV
 \midrule
 GET /api/v1/token/ & The account and permissions of the token \\
 GET /api/v1/devices/?asset\_id= & List devices \\
-POST /api/v1/devices/ & Create a device (\texttt{asset\_id} required) \\
+POST /api/v1/devices/ & Create a device (\texttt{asset\_id} and \texttt{name} required) \\
 GET, PATCH /api/v1/devices/<id>/ & Read or change a device, by asset ID \\
 POST /api/v1/devices/<id>/addresses/ & Add an address: \texttt{ip}, \texttt{mac}, \texttt{role} \\
 GET, POST /api/v1/devices/<id>/ports/ & List or add a port; \texttt{vlan} may be null \\
@@ -663,6 +707,8 @@ Writing needs \perm{view\_device} together with \perm{add\_device}, \perm{change
 \perm{view\_device}, \perm{view\_networkport} and \perm{view\_networklink} combination as the application; VLANs
 need \perm{view\_device}, \perm{view\_subnet} and \perm{view\_vlan}. Removing a linked port also needs
 \perm{delete\_networklink}. A duplicate port name is refused; a busy port or a VLAN in use is answered with 409.
+Every error is a JSON object with \texttt{detail}, and a validation error names the field. Lists are paginated
+with \texttt{?page=}, 50 items a page, as \texttt{count}, \texttt{next}, \texttt{previous} and \texttt{results}.
 Other
 answers: 400 for unknown fields or wrong types, 401 without a valid token, 403 without permission, 404 for an
 unknown record, 429 over a request limit (with \texttt{Retry-After}), and 409 or 503 for a write that lost a race
@@ -684,9 +730,12 @@ manage only accounts that hold nothing they lack and are not staff or administra
 administrator cannot be disabled or removed, and you cannot disable or remove yourself. Your own password is
 changed under \ui{Change password}, which asks for the current one. A new password signs the account out
 everywhere and revokes its API tokens. For an account that has lost its authenticator, its edit page offers
-\ui{Turn off two-factor sign-in}.
+\ui{Turn off two-factor sign-in}. A new password set there also lifts a sign-in lockout of the account. The
+permissions to manage accounts can be given on the same page, and the audit log says what an account edit
+changed.
 
-Administration is still the place for API tokens and for deleting devices and racks.
+Everything can be done without \ui{Administration}. It remains for staff accounts, for example to remove another
+account's API token.
 
 \subsection{Permissions}\label{sec:permissions}
 
@@ -707,6 +756,11 @@ CSV import & \perm{view\_device}, \perm{add\_device}, \perm{add\_address}; \perm
 devices \\
 Accounts & \perm{auth.view\_user}, \perm{auth.add\_user}, \perm{auth.change\_user}, \perm{auth.delete\_user} \\
 Audit log & \perm{view\_auditentry} \\
+Export & \perm{view\_device} for CSV; JSON also the view permissions of racks, networks, VLANs, ports, cables and
+services \\
+Removing devices and racks & \perm{delete\_device} and the \perm{delete\_} permissions of what the device has;
+\perm{delete\_rack} \\
+Own API tokens & \perm{add\_apitoken} \\
 \bottomrule
 \end{tabularx}
 
@@ -752,7 +806,8 @@ docker compose exec app python manage.py reset_2fa alex
 The audit log at \ui{Audit log}, also available in \ui{Administration}, records who created, changed or removed a
 device, address, rack, port, cable, network, VLAN, service, account or API token, and whether it happened in the
 browser, through the API or by a command. It cannot be edited. It names the record, not the old and new values;
-those are on the device timeline.
+those are on the device timeline. Filter it by account or record, source, action, record type and dates; entries
+for devices and racks that still exist link to them.
 
 Sign-ins, failures, blocked attempts and requests are written to the container's output:
 
@@ -838,7 +893,7 @@ YOURINFRA\_PROXMOX\_URL, \_TOKEN, \_FINGERPRINT & Proxmox synchronisation \\
 YOURINFRA\_NTFY\_URL, \_TOKEN & Attention digest over ntfy \\
 YOURINFRA\_NOTIFY\_EMAIL\_TO, \_FROM & Attention digest by e-mail \\
 YOURINFRA\_SMTP\_HOST, \_PORT, \_USER, \_PASSWORD, \_TLS, \_SSL & SMTP for the digest; TLS or SSL, not both \\
-YOURINFRA\_PUBLIC\_URL & Base address in digest links \\
+YOURINFRA\_PUBLIC\_URL & Base address in digest links and printed QR codes \\
 YOURINFRA\_AI, YOURINFRA\_MODEL, YOURINFRA\_AI\_URL & Language model \\
 YOURINFRA\_VLLM\_TOKEN, OPENAI\_API\_KEY, YOURINFRA\_ALLOW\_CLOUD & Model credentials and cloud consent \\
 YOURINFRA\_AGENT & \texttt{1} enables local diagnostics \\
