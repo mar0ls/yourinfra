@@ -61,6 +61,11 @@ class Device(models.Model):
         return bool(self.warranty_until and self.warranty_until < timezone.now().date())
 
     def clean(self):
+        for field in ('asset_id', 'name'):
+            value = getattr(self, field)
+            setattr(self, field, value.strip())
+            if value and not value.strip():  # an empty value has already been refused by the field
+                raise ValidationError({field: 'This field cannot be blank.'})
         if self.height_u is None or self.height_u < 1:
             raise ValidationError({'height_u': 'Height must be at least 1U.'})
         if not self.rack_id:
@@ -73,6 +78,15 @@ class Device(models.Model):
         for peer in peers:
             if intersects(self.start_u, self.height_u, self.face, peer.start_u, peer.height_u, peer.face):
                 raise ValidationError({'start_u': f'Collides with {peer}.'})
+
+    def validate_unique(self, exclude=None):
+        super().validate_unique(exclude)
+        if exclude and 'asset_id' in exclude:
+            return
+        # Records made before this check may differ only in case; they stay editable.
+        unchanged = self.pk and Device.objects.filter(pk=self.pk, asset_id=self.asset_id).exists()
+        if not unchanged and Device.objects.filter(asset_id__iexact=self.asset_id).exclude(pk=self.pk).exists():
+            raise ValidationError({'asset_id': 'Another device has this asset ID (letter case is ignored).'})
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
@@ -101,10 +115,11 @@ class Address(models.Model):
         if not self.ip and not self.mac:
             raise ValidationError('Provide at least an IP address or a MAC address.')
         if self.mac:
-            normalized = self.mac.strip().lower().replace('-', ':')
-            if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', normalized):
-                raise ValidationError({'mac': 'A MAC address must look like aa:bb:cc:dd:ee:ff.'})
-            self.mac = normalized
+            # Labels print aa:bb:.., aa-bb-.., aabb.ccdd.eeff or the bare digits.
+            digits = re.sub(r'[\s:.-]', '', self.mac.lower())
+            if not re.fullmatch(r'[0-9a-f]{12}', digits):
+                raise ValidationError({'mac': 'A MAC address has 12 hex digits, e.g. aa:bb:cc:dd:ee:ff.'})
+            self.mac = ':'.join(digits[index:index + 2] for index in range(0, 12, 2))
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -210,6 +225,8 @@ class Subnet(models.Model):
         verbose_name_plural = 'IP networks'
 
     def clean(self):
+        if not self.cidr:
+            return  # the field has already been refused
         try:
             network = ip_network(self.cidr, strict=True)
         except ValueError as exc:
@@ -274,6 +291,8 @@ class MonitorSync(models.Model):
 class Change(models.Model):
     device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name='changes')
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    # Kept beside the reference, so that removing an account does not turn its edits into automatic ones.
+    actor_name = models.CharField(max_length=150, blank=True, editable=False)
     timestamp = models.DateTimeField(auto_now_add=True)
     before = models.CharField(max_length=350)
     after = models.CharField(max_length=350)
@@ -281,7 +300,18 @@ class Change(models.Model):
     class Meta:
         ordering = ['-timestamp']
 
+    def __str__(self):
+        return f'{self.after} ({self.who})'[:120]
+
+    @property
+    def who(self):
+        if self.actor:
+            return self.actor.get_username()
+        return f'{self.actor_name} (removed account)' if self.actor_name else 'automatic'
+
     def save(self, *args, **kwargs):
+        if self.actor and not self.actor_name:
+            self.actor_name = self.actor.get_username()
         # Summaries are assembled from several fields and can outgrow the column.
         # SQLite would store them anyway; PostgreSQL would reject the insert.
         for name in ('before', 'after'):

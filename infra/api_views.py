@@ -7,7 +7,7 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .api_auth import api_login_required, api_permission_required, paginate
+from .api_auth import MAX_PAGE, api_login_required, api_permission_required, paginate
 from .changes import note_change
 from .duplicates import other_holders
 from .forms import PLACEMENT_FIELDS, port_link
@@ -68,6 +68,31 @@ def _check_values(payload):
     return {key: '' if value is None and key in NULL_MEANS_EMPTY else value for key, value in payload.items()}, None
 
 
+def _detail(exc):
+    """Validation messages with the field they belong to, without Django's internal constraint wording."""
+    if not hasattr(exc, 'error_dict'):
+        return ' '.join(exc.messages)
+    parts = []
+    for field, messages in exc.message_dict.items():
+        readable = [message for message in messages
+                    if not message.startswith('Constraint ') and ' with this ' not in message] or messages
+        parts.append(' '.join(readable) if field == '__all__' else f'{field}: {" ".join(readable)}')
+    return ' '.join(parts)
+
+
+def _query_error(request, allowed=()):
+    """A ready 400 response for parameters a list does not know, or for a page that is not a number."""
+    unknown = sorted(set(request.GET) - {'page', *allowed})
+    if unknown:
+        known = ', '.join(sorted({'page', *allowed}))
+        return JsonResponse({'detail': f'Unknown query parameters: {", ".join(unknown)}. This list accepts: {known}.'},
+                            status=400)
+    page = request.GET.get('page')
+    if page is not None and not (page.isascii() and page.isdecimal() and 1 <= int(page) <= MAX_PAGE):
+        return JsonResponse({'detail': 'page must be a whole number from 1.'}, status=400)
+    return None
+
+
 def _parse_json_object(request):
     """Parse the request body as a JSON object, or return a ready 400 response."""
     try:
@@ -88,13 +113,13 @@ def api_index(request):
             'racks': '/api/v1/racks/',
             'services': '/api/v1/services/',
             'subnets': '/api/v1/subnets/',
-            'ports': '/api/v1/ports/',
             'links': '/api/v1/links/',
             'vlans': '/api/v1/vlans/',
         },
     })
 
 
+@csrf_exempt  # so that other methods answer 405, not a CSRF failure
 @require_GET
 @api_login_required
 def whoami(request):
@@ -141,6 +166,9 @@ def device_list(request):
     if request.method == 'GET':
         if not request.user.has_perm('infra.view_device'):
             return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
+        error = _query_error(request, ('asset_id',))
+        if error:
+            return error
         qs = Device.objects.all().prefetch_related('addresses').order_by('pk')
         asset_id = request.GET.get('asset_id')
         if asset_id:
@@ -166,7 +194,7 @@ def device_list(request):
     if payload['asset_id'].endswith(('/addresses', '/ports')):
         return JsonResponse({'detail': 'An asset ID cannot end with "/addresses" or "/ports".'}, status=400)
     duplicate = JsonResponse({'detail': 'A device with this asset ID already exists.'}, status=409)
-    if Device.objects.filter(asset_id=payload['asset_id']).exists():
+    if Device.objects.filter(asset_id__iexact=payload['asset_id'].strip()).exists():
         return duplicate
     if payload.get('rack') is not None and not Rack.objects.filter(pk=payload['rack']).exists():
         return JsonResponse({'detail': 'The selected rack does not exist.'}, status=400)
@@ -178,11 +206,11 @@ def device_list(request):
         device.save()
     except (IntegrityError, ValidationError) as exc:
         # Another request may have created it since the check above.
-        if Device.objects.filter(asset_id=payload['asset_id']).exists():
+        if Device.objects.filter(asset_id__iexact=payload['asset_id'].strip()).exists():
             return duplicate
         if isinstance(exc, IntegrityError):
             raise
-        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+        return JsonResponse({'detail': _detail(exc)}, status=400)
     return JsonResponse(serialize_device(device), status=201)
 
 
@@ -231,9 +259,8 @@ def device_detail(request, asset_id):
             after = '; '.join(f"{key}: {getattr(device, key) or '—'}" for key in fields)
             Change.objects.create(device=device, actor=request.user, before=f'API — {before}', after=after)
     except ValidationError as exc:
-        messages = list(exc.messages)
-        status = 409 if any('has changed since' in message for message in messages) else 400
-        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+        status = 409 if any('has changed since' in message for message in exc.messages) else 400
+        return JsonResponse({'detail': _detail(exc)}, status=status)
     return JsonResponse(serialize_device(device))
 
 
@@ -267,8 +294,11 @@ def device_address_create(request, asset_id):
                 if holders:
                     return duplicate_ip_response(address.ip, holders)
             address.save()
+            note_change([device.pk], request.user, f'Address {address.ip or address.mac} added through the API')
     except ValidationError as exc:
-        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+        if address.ip and Address.objects.filter(device=device, ip=address.ip).exists():
+            return JsonResponse({'detail': f'{address.ip} is already recorded on this device.'}, status=409)
+        return JsonResponse({'detail': _detail(exc)}, status=400)
     return JsonResponse({'id': address.pk, 'ip': address.ip, 'mac': address.mac or None, 'role': address.role},
                         status=201)
 
@@ -285,13 +315,15 @@ def serialize_rack(rack):
     return {'id': rack.pk, 'name': rack.name, 'location': rack.location, 'units': rack.units}
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_rack')
 def rack_list(request):
-    return JsonResponse(paginate(request, Rack.objects.all().order_by('pk'), serialize_rack))
+    return _query_error(request) or JsonResponse(paginate(request, Rack.objects.all().order_by('pk'), serialize_rack))
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_rack')
@@ -315,13 +347,15 @@ def serialize_service(service):
     }
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_service')
 def service_list(request):
-    return JsonResponse(paginate(request, Service.objects.all().order_by('pk'), serialize_service))
+    return _query_error(request) or JsonResponse(paginate(request, Service.objects.all().order_by('pk'), serialize_service))
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_service')
@@ -336,13 +370,15 @@ def serialize_subnet(subnet):
     return {'id': subnet.pk, 'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id}
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_subnet')
 def subnet_list(request):
-    return JsonResponse(paginate(request, Subnet.objects.all().order_by('pk'), serialize_subnet))
+    return _query_error(request) or JsonResponse(paginate(request, Subnet.objects.all().order_by('pk'), serialize_subnet))
 
 
+@csrf_exempt
 @require_GET
 @api_login_required
 @api_permission_required('infra.view_subnet')
@@ -423,11 +459,14 @@ def device_ports(request, asset_id):
     if not device:
         return JsonResponse({'detail': 'Device not found.'}, status=404)
     if request.method == 'GET':
+        error = _query_error(request, ('vlan',))
+        if error:
+            return error
         ports = NetworkPort.objects.filter(device=device).select_related('device', 'vlan').order_by('name', 'pk')
         vlan = request.GET.get('vlan', '')
         if vlan:
-            if not vlan.isdecimal():
-                return JsonResponse({'detail': 'The vlan filter must be a number.'}, status=400)
+            if not (vlan.isascii() and vlan.isdecimal()) or not 1 <= int(vlan) <= 4094:
+                return JsonResponse({'detail': 'The vlan filter must be a VLAN number from 1 to 4094.'}, status=400)
             ports = ports.filter(vlan_id=int(vlan))
         return JsonResponse(paginate(request, ports, serialize_port))
 
@@ -457,7 +496,7 @@ def device_ports(request, asset_id):
             port.save()
             note_change([device.pk], request.user, 'Network port added through the API')
     except ValidationError as exc:
-        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+        return JsonResponse({'detail': _detail(exc)}, status=400)
     except IntegrityError:
         return JsonResponse({'detail': 'The port could not be saved because of a concurrent change.'}, status=409)
     return JsonResponse(serialize_port(port), status=201)
@@ -532,9 +571,8 @@ def port_detail(request, pk):
             port.save()
             note_change([port.device_id], request.user, 'Network port changed through the API')
     except ValidationError as exc:
-        messages = list(exc.messages)
-        status = 409 if any('has changed since' in message for message in messages) else 400
-        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+        status = 409 if any('has changed since' in message for message in exc.messages) else 400
+        return JsonResponse({'detail': _detail(exc)}, status=status)
     except IntegrityError:
         return JsonResponse({'detail': 'The port could not be saved because of a concurrent change.'}, status=409)
     return JsonResponse(serialize_port(port))
@@ -548,7 +586,7 @@ def link_list(request):
         return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
     if request.method == 'GET':
         links = NetworkLink.objects.select_related('port_a__device', 'port_b__device').order_by('pk')
-        return JsonResponse(paginate(request, links, serialize_link))
+        return _query_error(request) or JsonResponse(paginate(request, links, serialize_link))
 
     if not request.user.has_perm('infra.add_networklink'):
         return JsonResponse({'detail': 'The token has no permission to add cables.'}, status=403)
@@ -576,9 +614,8 @@ def link_list(request):
             note_change([ends['port_a'].device_id, ends['port_b'].device_id],
                         request.user, 'Cable added through the API')
     except ValidationError as exc:
-        messages = list(exc.messages)
-        status = 409 if any('already has a recorded link' in message for message in messages) else 400
-        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+        status = 409 if any('already has a recorded link' in message for message in exc.messages) else 400
+        return JsonResponse({'detail': _detail(exc)}, status=status)
     except IntegrityError:
         return JsonResponse({'detail': 'The cable could not be saved because of a concurrent change.'}, status=409)
     return JsonResponse(serialize_link(link), status=201)
@@ -614,7 +651,7 @@ def vlan_list(request):
     if not request.user.has_perms(VLAN_VIEW):
         return JsonResponse({'detail': 'The token has no permission for this resource.'}, status=403)
     if request.method == 'GET':
-        return JsonResponse(paginate(request, Vlan.objects.all().order_by('id'), serialize_vlan))
+        return _query_error(request) or JsonResponse(paginate(request, Vlan.objects.all().order_by('id'), serialize_vlan))
 
     if not request.user.has_perm('infra.add_vlan'):
         return JsonResponse({'detail': 'The token has no permission to add VLANs.'}, status=403)
@@ -635,7 +672,7 @@ def vlan_list(request):
     try:
         vlan.save()
     except ValidationError as exc:
-        return JsonResponse({'detail': '; '.join(exc.messages)}, status=400)
+        return JsonResponse({'detail': _detail(exc)}, status=400)
     except IntegrityError:
         return JsonResponse({'detail': 'The VLAN could not be saved because of a concurrent change.'}, status=409)
     return JsonResponse(serialize_vlan(vlan), status=201)
@@ -682,9 +719,8 @@ def vlan_detail(request, pk):
     try:
         vlan.save()
     except ValidationError as exc:
-        messages = list(exc.messages)
-        status = 409 if any('has changed since' in message for message in messages) else 400
-        return JsonResponse({'detail': '; '.join(messages)}, status=status)
+        status = 409 if any('has changed since' in message for message in exc.messages) else 400
+        return JsonResponse({'detail': _detail(exc)}, status=status)
     except IntegrityError:
         return JsonResponse({'detail': 'The VLAN could not be saved because of a concurrent change.'}, status=409)
     return JsonResponse(serialize_vlan(vlan))

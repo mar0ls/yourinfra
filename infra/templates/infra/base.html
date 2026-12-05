@@ -27,8 +27,8 @@
     <nav aria-label="Main navigation">
       <ul>
         <li><a href="{% url 'dashboard' %}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='overview' %}Overview</a></li>
-        {% if perms.infra.view_device %}<li><a href="{% url 'device_list' %}"{% if current in 'device_list device device_add device_edit device_card device_timeline device_connections' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='device' %}Devices</a></li>{% endif %}
-        {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"{% if current in 'rack_list rack rack_add rack_edit rack_labels' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='rack' %}Racks</a></li>{% endif %}
+        {% if perms.infra.view_device %}<li><a href="{% url 'device_list' %}"{% if current in 'device_list device device_add device_edit device_card device_timeline device_connections device_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='device' %}Devices</a></li>{% endif %}
+        {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"{% if current in 'rack_list rack rack_add rack_edit rack_labels rack_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='rack' %}Racks</a></li>{% endif %}
         {% if perms.infra.view_subnet and perms.infra.view_device %}<li><a href="{% url 'subnets' %}"{% if current in 'subnets subnet_add subnet_edit subnet_delete vlan_add vlan_edit vlan_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='network' %}Networks</a></li>{% endif %}
         {% if perms.infra.view_service and perms.infra.view_device %}<li><a href="{% url 'availability' %}"{% if current == 'availability' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='pulse' %}Availability</a></li>{% endif %}
       </ul>
@@ -36,6 +36,7 @@
       <ul>
         {% if perms.infra.view_device %}<li><a href="{% url 'assistant' %}"{% if current == 'assistant' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='chat' %}Assistant</a></li>{% endif %}
         {% if perms.infra.add_device and perms.infra.add_address %}<li><a href="{% url 'import_csv' %}"{% if current == 'import_csv' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='upload' %}CSV import</a></li>{% endif %}
+        {% if perms.infra.view_device %}<li><a href="{% url 'export' %}"{% if current == 'export' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='download' %}Export</a></li>{% endif %}
         {% if perms.auth.view_user %}<li><a href="{% url 'accounts' %}"{% if current in 'accounts account_add account_edit account_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='people' %}Accounts</a></li>{% endif %}
         {% if perms.infra.view_auditentry %}<li><a href="{% url 'audit_log' %}"{% if current == 'audit_log' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='history' %}Audit log</a></li>{% endif %}
         {% if user.is_staff %}<li><a href="{% url 'admin:index' %}">{% include 'infra/_icon.html' with name='settings' %}Administration</a></li>{% endif %}
@@ -43,6 +44,7 @@
     </nav>
     <div class="sidebar-foot">
       <a class="nav-button" href="{% url 'password_change' %}"{% if current == 'password_change' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='key' %}<span>Change password</span></a>
+      <a class="nav-button" href="{% url 'api_tokens' %}"{% if current == 'api_tokens' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='copy' %}<span>API tokens</span></a>
       <a class="nav-button" href="{% url 'two_factor' %}"{% if current == 'two_factor' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='shield' %}<span>Two-factor sign-in</span></a>
       <button type="button" class="nav-button needs-js" id="theme-toggle">{% include 'infra/_icon.html' with name='theme' %}<span id="theme-label">Theme: system</span></button>
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="nav-button">{% include 'infra/_icon.html' with name='logout' %}<span>Sign out</span></button></form>
@@ -89,6 +91,7 @@
 {% endif %}
 <script src="{% static 'infra/app.js' %}" defer data-enhance></script>
 <script src="{% static 'infra/search.js' %}" defer></script>
+<script src="{% static 'infra/scan.js' %}" defer></script>
 {% endif %}
 {% endwith %}
 </body>

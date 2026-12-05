@@ -59,4 +59,55 @@
   document.addEventListener('click', function (event) {
     if (event.target.closest('[data-print]')) window.print();
   });
+
+  // A second tap on Save while the first request is still on its way would be refused as a conflict.
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (event.defaultPrevented || form.method.toLowerCase() !== 'post') return;
+    if (form.dataset.sending) { event.preventDefault(); return; }
+    form.dataset.sending = '1';
+    var submitter = event.submitter;
+    if (submitter && submitter.name) {
+      // A disabled button is not submitted, so its value travels in a hidden copy.
+      var copy = document.createElement('input');
+      copy.type = 'hidden';
+      copy.name = submitter.name;
+      copy.value = submitter.value;
+      copy.dataset.submitterCopy = '';
+      form.appendChild(copy);
+    }
+    setTimeout(function () {
+      form.querySelectorAll('button:not([disabled])').forEach(function (button) {
+        button.disabled = true;
+        button.dataset.sendingDisabled = '';
+      });
+    }, 0);
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-sending]').forEach(function (form) {
+      delete form.dataset.sending;
+      form.querySelectorAll('[data-submitter-copy]').forEach(function (copy) { copy.remove(); });
+      form.querySelectorAll('button[data-sending-disabled]').forEach(function (button) {
+        button.disabled = false;
+        delete button.dataset.sendingDisabled;
+      });
+    });
+  });
+
+  // After a refused save, show the first field that needs attention rather than the top of a long form.
+  var invalid = document.querySelector('.field-invalid input, .field-invalid select, .field-invalid textarea');
+  if (invalid) {
+    invalid.scrollIntoView({block: 'center'});
+    invalid.focus({preventScroll: true});
+  }
+
+  var guarded = document.querySelector('form[data-unsaved-warning]');
+  if (guarded) {
+    var dirty = false;
+    guarded.addEventListener('input', function () { dirty = true; });
+    guarded.addEventListener('submit', function () { dirty = false; });
+    window.addEventListener('beforeunload', function (event) {
+      if (dirty) { event.preventDefault(); event.returnValue = ''; }
+    });
+  }
 })();

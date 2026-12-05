@@ -41,5 +41,5 @@
   <div class="empty"><p>No accounts match this search.</p>{% if perms.auth.add_user %}<a class="button primary" href="{% url 'account_add' %}">Add an account</a>{% endif %}</div>
   {% endif %}
 </section>
-<p class="muted">API tokens keep the permissions of their account and are managed in {% if user.is_staff %}<a href="{% url 'admin:infra_apitoken_changelist' %}">Django administration</a>{% else %}Django administration{% endif %}.</p>
+<p class="muted">API tokens keep the permissions of their account. Each account creates its own under <a href="{% url 'api_tokens' %}">API tokens</a> with the permission “Can add API token”, or an administrator issues one with <code>create_api_token</code>. Other accounts' tokens are removed in {% if user.is_staff %}<a href="{% url 'admin:infra_apitoken_changelist' %}">Django administration</a>{% else %}Django administration{% endif %}.</p>
 {% endblock %}

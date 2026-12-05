@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods, require_safe
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from .attention import WARRANTY_SOON_DAYS, unconnected_ports
 from .duplicates import other_holders, shared_ips
@@ -298,8 +298,8 @@ def device_editor(request, pk):
     data = request.POST if request.method == 'POST' else None
     status, conflict, duplicates = 200, '', []
     initial = {}
-    if creating and data is None:
-        # The rack view links here with the clicked position filled in.
+    if data is None:
+        # The rack view links here with the clicked position filled in, also to move a device.
         initial = {name: request.GET[name] for name in ('rack', 'start_u', 'face') if name in request.GET}
     try:
         with transaction.atomic():
@@ -350,6 +350,7 @@ def device_editor(request, pk):
         'conflict': conflict, 'can_delete_addresses': can_delete, 'duplicates': duplicates,
         'duplicate_ips': sorted({holder.ip for holder in duplicates}), 'next': next_path,
         'free_networks': free_networks(user) if rights['can_add'] or rights['can_change'] else [],
+        'position_prefilled': not creating and bool(initial),
     }, status=status)
 
 
@@ -416,3 +417,28 @@ def rack_editor(request, pk):
     return render(request, 'infra/rack_form.html', {
         'form': form, 'creating': creating, 'rack_pk': pk, 'state': token, 'conflict': conflict,
     }, status=status)
+
+
+NOTE_LIMIT = 1000
+
+
+@login_required
+@permission_required(('infra.view_device', 'infra.change_device'), raise_exception=True)
+@require_POST
+def device_note(request, pk):
+    """Append a dated line to the notes, without the edit form and its check for concurrent changes."""
+    text = ' '.join(request.POST.get('note', '').split())
+    if not text:
+        messages.error(request, 'The note is empty.')
+    elif len(text) > NOTE_LIMIT:
+        messages.error(request, f'A note can have at most {NOTE_LIMIT} characters; this one has {len(text)}.')
+    else:
+        with transaction.atomic():
+            device = get_object_or_404(Device.objects.select_for_update(), pk=pk)
+            stamp = timezone.localtime().strftime('%Y-%m-%d %H:%M')
+            line = f'{stamp} {request.user.get_username()}: {text}'
+            device.notes = f'{device.notes.rstrip()}\n{line}' if device.notes.strip() else line
+            device.save()
+            Change.objects.create(device=device, actor=request.user, before='—', after='Note added')
+        messages.success(request, 'Note added.')
+    return redirect(reverse('device', args=[pk]) + '#notes-title')

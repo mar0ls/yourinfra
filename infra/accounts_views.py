@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
 
 from . import audit
-from .account_forms import (AccountForm, account_token, held_permission_ids, permission_groups,
+from .account_forms import (AccountForm, account_token, held_permission_ids, managed_permissions, permission_groups,
                             selected_permission_ids)
 
 User = get_user_model()
@@ -104,16 +104,15 @@ def account_edit(request, pk):
         form = AccountForm(data, instance=account, actor=request.user)
         if data is not None:
             if form.is_valid():
-                before = set(account.user_permissions.filter(
-                    content_type__app_label='infra').values_list('pk', flat=True))
+                managed = managed_permissions()
+                before = set(account.user_permissions.filter(pk__in=managed).values_list('pk', flat=True))
                 changed = form.has_changed()
                 account = form.save()
-                after = set(account.user_permissions.filter(
-                    content_type__app_label='infra').values_list('pk', flat=True))
+                after = set(account.user_permissions.filter(pk__in=managed).values_list('pk', flat=True))
                 if form.password_changed or before != after:
                     changed = True
                 if changed:
-                    audit.record('changed', account)
+                    audit.record('changed', account, detail=form.summary(before != after))
                     messages.success(request, f'Account {account.get_username()} saved.')
                 else:
                     messages.info(request, 'Nothing to save.')

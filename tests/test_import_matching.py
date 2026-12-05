@@ -49,7 +49,7 @@ class InventoryImport(TestCase):
         preview = self.preview('asset_id,name,serial\nLAB-03,New device,\nLAB-01,Dell,SN00042\n')
         self.device.notes = 'Change made after the preview'
         self.device.save()
-        self.assertContains(self.approve(preview), 'Conflict while saving', status_code=409)
+        self.assertContains(self.approve(preview), 'Nothing was imported', status_code=409)
         self.assertNotContains(self.client.get(f'/devices/{self.device.pk}/'), 'SN00042')
         self.assertNotContains(self.client.get('/devices/', {'q': 'LAB-03'}), 'New device')
 

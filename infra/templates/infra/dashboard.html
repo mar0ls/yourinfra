@@ -58,7 +58,7 @@
     {% endif %}
     <section class="panel" aria-labelledby="recent">
       <div class="panel-head"><h2 id="recent">Recent changes</h2></div>
-      <ul class="feed">{% for change in changes %}<li><a class="row-title" href="{% url 'device_timeline' change.device_id %}">{{ change.device.name }}</a><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.actor|default:'automatic' }}</span></li>{% empty %}<li class="muted">Edits and syncs will appear here.</li>{% endfor %}</ul>
+      <ul class="feed">{% for change in changes %}<li><a class="row-title" href="{% url 'device_timeline' change.device_id %}">{{ change.device.name }}</a><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.who }}</span></li>{% empty %}<li class="muted">Edits and syncs will appear here.</li>{% endfor %}</ul>
     </section>
   </div>
 </div>

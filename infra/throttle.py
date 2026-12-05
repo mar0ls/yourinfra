@@ -43,10 +43,23 @@ def _trusted(address):
     return any(parsed in network for network in settings.TRUSTED_PROXIES)
 
 
+def _account(username):
+    return hashlib.sha256(username.strip().casefold().encode('utf-8', 'replace')).hexdigest()
+
+
 def keys(address, username):
-    account = hashlib.sha256(username.strip().casefold().encode('utf-8', 'replace')).hexdigest()
-    return {'pair': f'signin:pair:{address}:{account}', 'address': f'signin:address:{address}',
-            'account': f'signin:account:{account}'}
+    account = _account(username)
+    # Bumped by unlock(); the counters of earlier generations are no longer read.
+    generation = cache.get(f'signin:generation:{account}', 0)
+    return {'pair': f'signin:pair:{address}:{account}:{generation}', 'address': f'signin:address:{address}',
+            'account': f'signin:account:{account}:{generation}'}
+
+
+def unlock(username):
+    """Lift a lockout of this account from every address, after someone set it a new password."""
+    key = f'signin:generation:{_account(username)}'
+    with exclusive():
+        cache.set(key, cache.get(key, 0) + 1, None)
 
 
 @contextmanager

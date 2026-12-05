@@ -75,7 +75,8 @@ class AccountsPages(AccountBase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Can view device')
         self.assertContains(response, 'checked')
-        self.assertNotContains(response, 'Can add API token')
+        self.assertContains(response, 'Can add API token')  # lets the account create its own tokens
+        self.assertNotContains(response, 'Can change API token')
         self.assertNotContains(response, 'Can add observation')
 
     def test_permissions_the_form_does_not_manage_are_left_alone(self):
@@ -227,7 +228,8 @@ class AccountManagerLimits(TestCase):
 
     def test_only_held_permissions_are_offered(self):
         form = self.client.get('/accounts/add/').context['form']
-        self.assertEqual([p.codename for p in form.fields['permissions'].queryset], ['view_device'])
+        offered = {p.codename for p in form.fields['permissions'].queryset}
+        self.assertEqual(offered, {'view_device', 'view_user', 'add_user', 'change_user', 'delete_user'})
 
     def test_a_staff_account_cannot_be_taken_over(self):
         helper = self.account('helper', is_staff=True)

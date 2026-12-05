@@ -71,7 +71,7 @@ class CreateDevice(EditingBase):
     def test_an_invalid_address_blocks_the_device_too(self):
         data = form_data(extra=[{'ip': '', 'mac': 'nonsense', 'role': 'data'}])
         response = self.client.post('/devices/add/', data)
-        self.assertContains(response, 'A MAC address must look like', status_code=400)
+        self.assertContains(response, 'A MAC address has 12 hex digits', status_code=400)
         self.assertFalse(Device.objects.exists())
 
     def test_the_same_ip_twice_is_a_form_error(self):

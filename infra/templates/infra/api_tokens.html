@@ -1,0 +1,47 @@
+{% extends 'infra/base.html' %}
+{% block title %}API tokens · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>API tokens</h1><p class="subtitle">For scripts that use the API as your account, with your permissions.</p></div></div>
+{% if issued %}
+<section class="panel narrow" aria-labelledby="issued-title">
+  <h2 id="issued-title">Token {{ issued_name }}</h2>
+  <p>Copy it now: <strong>it is not shown again.</strong> Only its hash is stored.</p>
+  <p class="copy-row"><code class="token-value">{{ issued }}</code>{% include 'infra/_copy.html' with value=issued %}</p>
+  <pre class="muted">curl -H "Authorization: Token &lt;token&gt;" {{ request.scheme }}://{{ request.get_host }}/api/v1/token/</pre>
+</section>
+{% endif %}
+<section class="panel flush" aria-labelledby="tokens-title">
+  <h2 id="tokens-title" class="table-title">Your tokens</h2>
+  {% if tokens %}
+  <table class="data cards">
+    <thead><tr><th scope="col">Name</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>{% for token in tokens %}<tr>
+      <td class="primary-cell">{{ token.name }}</td>
+      <td data-label="Created"><time datetime="{{ token.created|date:'c' }}">{{ token.created|date:'Y-m-d H:i' }}</time></td>
+      <td data-label="Last used"{% if not token.last_used %} class="is-empty"{% endif %}>{% if token.last_used %}<time datetime="{{ token.last_used|date:'c' }}">{{ token.last_used|date:'Y-m-d H:i' }}</time>{% else %}Never{% endif %}</td>
+      <td data-label="Expires">{% if not token.expires %}Never{% elif token.expires <= now %}<span class="badge state-down">Expired</span>{% else %}<time datetime="{{ token.expires|date:'c' }}">{{ token.expires|date:'Y-m-d' }}</time>{% endif %}</td>
+      <td class="row-actions"><form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><input type="hidden" name="token" value="{{ token.pk }}"><button class="button ghost" aria-label="Revoke token {{ token.name }}">{% include 'infra/_icon.html' with name='trash' %}Revoke</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<div class="empty"><p>You have no API tokens.</p></div>{% endif %}
+</section>
+{% if can_issue %}
+<form method="post" class="record-form narrow">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="issue">
+  <section class="panel" aria-labelledby="issue-title">
+    <h2 id="issue-title">New token</h2>
+    {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+    <div class="form-grid">
+      <div class="field"><label for="token-name">Name</label><input type="text" id="token-name" name="name" maxlength="80" value="{{ name }}" required autocapitalize="off" spellcheck="false"><div class="muted">What uses it, e.g. dhcp-sync on nas-1.</div></div>
+      <div class="field"><label for="token-lifetime">Valid for</label><select id="token-lifetime" name="lifetime">{% for value, days in lifetimes.items %}<option value="{{ value }}"{% if value == lifetime|default:'365' %} selected{% endif %}>{% if days %}{{ days }} days{% else %}No expiry{% endif %}</option>{% endfor %}</select></div>
+      <div class="field"><label for="token-password">Current password</label><input type="password" id="token-password" name="password" autocomplete="current-password" required></div>
+    </div>
+    <p class="muted">A token does not ask for a second factor. Keep it like a password. A new password for your account revokes all your tokens.</p>
+    <div class="form-actions"><button class="button primary">Create token</button></div>
+  </section>
+</form>
+{% else %}
+<p class="muted">Your account may not create tokens. An account manager can give the permission "Can add API token".</p>
+{% endif %}
+{% endblock %}

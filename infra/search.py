@@ -5,7 +5,7 @@ from ipaddress import ip_address
 from django.db.models import Q
 
 MAX_QUERY_LENGTH = 120
-DEVICE_TEXT_FIELDS = ('asset_id', 'name', 'serial', 'service_tag')
+DEVICE_TEXT_FIELDS = ('asset_id', 'name', 'serial', 'service_tag', 'vendor', 'model', 'location')
 MAC_QUERY_RE = re.compile(r'[0-9a-f]+(?:[:.-][0-9a-f]*)*')
 PARTIAL_IPV4_RE = re.compile(r'\d{1,3}\.[\d.]*')
 PARTIAL_IPV6_RE = re.compile(r'[0-9a-f]{0,4}:[0-9a-f:]*')
@@ -98,7 +98,8 @@ def match_reason(device, query):
     """Say which stored value matched, so a result found by IP or MAC explains itself."""
     needle = query.lower()
     for field, label in (('asset_id', 'Asset ID'), ('name', 'Name'), ('serial', 'Serial number'),
-                         ('service_tag', 'Service Tag')):
+                         ('service_tag', 'Service Tag'), ('vendor', 'Vendor'), ('model', 'Model'),
+                         ('location', 'Location')):
         if needle in getattr(device, field).lower():
             return f'{label}: {getattr(device, field)}'
     ip, mac = exact_ip(query), mac_fragment(query)

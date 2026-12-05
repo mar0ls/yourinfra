@@ -64,8 +64,9 @@ class ExportInventory(TestCase):
     def test_csv_export_round_trips_through_the_importer(self):
         payload, errors = run('export_inventory', format='csv')
         rows = list(csv.reader(io.StringIO(payload)))
-        self.assertEqual(rows[0], ['asset_id', 'name', 'vendor', 'model', 'serial', 'service_tag',
-                                   'location', 'ip', 'role'])
+        self.assertEqual(rows[0], ['asset_id', 'name', 'vendor', 'model', 'serial', 'service_tag', 'location',
+                                   'rack', 'start_u', 'height_u', 'face', 'warranty_until', 'management_url',
+                                   'notes', 'ip', 'mac', 'role'])
         self.assertEqual(len(rows), 3)
         self.assertIn('Wrote 2 device(s)', errors)
 
@@ -76,7 +77,6 @@ class ExportInventory(TestCase):
         Device.objects.all().delete()
         Subnet.objects.all().delete()
         Vlan.objects.all().delete()
-        Rack.objects.all().delete()
         imported = parse_csv(io.BytesIO(payload.encode()))
         plan = plan_csv(imported)
         apply_csv(imported, plan)
@@ -93,8 +93,7 @@ class ExportInventory(TestCase):
         Device.objects.create(asset_id='MAC-01', name='MAC only').addresses.create(mac='aa:bb:cc:dd:ee:ff')
         _, errors = run('export_inventory', format='csv')
         self.assertIn('shared by several devices', errors)
-        self.assertIn('more than one IP', errors)
-        self.assertIn('only MAC addresses', errors)
+        self.assertIn('more than one address', errors)
 
     def test_csv_export_warns_when_the_importer_limits_are_exceeded(self):
         Device.objects.bulk_create([

@@ -47,9 +47,13 @@ def api_login_required(view):
             return ratelimit.too_many(request, wait)
         user = authenticate_token(request)
         if user is None:
-            if request.META.get('HTTP_AUTHORIZATION'):
+            header = request.META.get('HTTP_AUTHORIZATION', '')
+            if header:
                 ratelimit.hit('api-refused', who, settings.API_FAILURE_LIMIT, 300)
-            return JsonResponse({'detail': 'The Authorization header must start with the word Token, followed by the API key value.'}, status=401)
+            detail = ('The token is not valid: it is wrong, expired or revoked, or its account is disabled.'
+                      if header.startswith('Token ') else
+                      'The Authorization header must start with the word Token, followed by the API key value.')
+            return JsonResponse({'detail': detail}, status=401)
         wait = ratelimit.hit('api', user.pk, settings.API_RATE_LIMIT)
         if wait:
             return ratelimit.too_many(request, wait)

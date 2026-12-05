@@ -23,8 +23,8 @@ class Command(BaseCommand):
             user = User.objects.get(username=options['username'])
         except User.DoesNotExist as exc:
             raise CommandError(f"No such user: {options['username']!r}.") from exc
-        if options['days'] < 1:
-            raise CommandError('--days must be at least 1.')
+        if not 1 <= options['days'] <= 3650:
+            raise CommandError('--days must be from 1 to 3650; --no-expiry issues a token that never expires.')
         expires = None if options['no_expiry'] else timezone.now() + timedelta(days=options['days'])
         raw = ApiToken.issue(user, name=options['name'], expires=expires)
         self.stdout.write(f'Token for {user}: {raw}')

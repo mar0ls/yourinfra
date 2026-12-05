@@ -13,6 +13,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
+from django.views.csrf import csrf_failure as default_csrf_failure
 
 from . import audit, throttle, totp, two_factor
 from .crypto import UnreadableSecret, unseal
@@ -78,6 +79,17 @@ class PasswordChange(PasswordChangeView):
                  throttle.client_address(self.request))
         messages.success(self.request, 'Password changed. Your API tokens were revoked.')
         return response
+
+
+def csrf_failure(request, reason=''):
+    """A sign-in form left open in another tab fails once the session is renewed; the user is signed in by then."""
+    if request.path_info == reverse('login') and request.user.is_authenticated:
+        target = request.POST.get('next') or request.GET.get('next') or ''
+        if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()},
+                                               require_https=request.is_secure()):
+            target = settings.LOGIN_REDIRECT_URL
+        return redirect(target)
+    return default_csrf_failure(request, reason=reason)
 
 
 def _pending_user(request):
@@ -195,6 +207,11 @@ def two_factor_settings(request):
             return redirect('two_factor')
     if active:
         context['remaining'] = record.recovery_codes.count()
+        context['actions'] = [{'name': 'codes', 'title': 'New recovery codes', 'button': 'Show new codes',
+                               'style': 'primary', 'text': 'The codes you have now stop working.'}]
+        if not settings.REQUIRE_TWO_FACTOR:
+            context['actions'].append({'name': 'disable', 'title': 'Turn off', 'button': 'Turn off',
+                                       'style': 'danger', 'text': 'The password alone will open a session again.'})
     elif record:
         try:
             secret = unseal(record.secret)
@@ -202,7 +219,9 @@ def two_factor_settings(request):
             record.delete()
             return redirect('two_factor')
         context['secret'] = ' '.join(secret[i:i + 4] for i in range(0, len(secret), 4))
-        context['qr_svg'] = qr_svg(totp.provisioning_uri(secret, request.user.get_username()))
+        context['otpauth'] = totp.provisioning_uri(secret, request.user.get_username())
+        context['secret_raw'] = secret
+        context['qr_svg'] = qr_svg(context['otpauth'])
     context.update(active=active, pending=record is not None and not active, error=error,
                    required=settings.REQUIRE_TWO_FACTOR, action_url=reverse('two_factor'))
     return render(request, 'infra/two_factor.html', context, status=400 if error else 200)

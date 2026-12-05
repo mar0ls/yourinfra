@@ -40,7 +40,7 @@ def describe(instance):
         return f'#{instance.pk}'
 
 
-def record(action, instance):
+def record(action, instance, detail=''):
     request = _request.get()
     user = getattr(request, 'user', None)
     if user is not None and not user.is_authenticated:
@@ -49,7 +49,8 @@ def record(action, instance):
     limit = AuditEntry._meta.get_field('label').max_length
     AuditEntry.objects.create(
         actor=user, actor_name=user.get_username() if user else '', source=source, action=action,
-        kind=str(instance._meta.verbose_name), object_id=str(instance.pk), label=describe(instance)[:limit])
+        kind=str(instance._meta.verbose_name), object_id=str(instance.pk),
+        label=(f'{describe(instance)}: {detail}' if detail else describe(instance))[:limit])
 
 
 def saved(sender, instance, created, raw, update_fields, **kwargs):

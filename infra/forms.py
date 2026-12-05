@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from ipaddress import ip_address, ip_network
 
 from django import forms
@@ -10,6 +11,8 @@ from django.forms.models import BaseInlineFormSet, inlineformset_factory
 from .models import Address, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan
 
 PLACEMENT_FIELDS = ('rack', 'start_u', 'height_u', 'face')
+# Phone keyboards capitalise and "correct" identifiers otherwise.
+LITERAL = {'autocapitalize': 'off', 'autocorrect': 'off', 'spellcheck': 'false'}
 MAX_RACK_UNITS = 100  # keeps the elevation page usable
 DEVICE_FIELDS = ('asset_id', 'name', 'vendor', 'model', 'serial', 'service_tag',
                  *PLACEMENT_FIELDS, 'location', 'management_url', 'warranty_until', 'notes')
@@ -69,6 +72,16 @@ class DeviceForm(forms.ModelForm):
             # Choosing a rack lists every rack, so it needs permission to view them.
             for name in PLACEMENT_FIELDS:
                 del self.fields[name]
+        for name in ('asset_id', 'serial', 'service_tag', 'management_url'):
+            self.fields[name].widget.attrs.update(LITERAL)
+        for name in ('asset_id', 'serial', 'service_tag'):
+            self.fields[name].widget.attrs['data-scan'] = ''
+
+    def clean(self):
+        data = super().clean()
+        if data.get('rack') and data.get('location'):
+            data['location'] = ''  # it describes where the device is when it is not in a rack
+        return data
 
     def _update_errors(self, errors):
         # Model validation may blame a field this form does not show; keep the message visible.
@@ -76,6 +89,22 @@ class DeviceForm(forms.ModelForm):
         for name in [name for name in error_dict if name != NON_FIELD_ERRORS and name not in self.fields]:
             error_dict.setdefault(NON_FIELD_ERRORS, []).extend(error_dict.pop(name))
         super()._update_errors(errors)
+
+
+PORT_RANGE = re.compile(r'(.*)\[(\d+)-(\d+)\](.*)')
+MAX_PORT_RANGE = 96
+
+
+def expand_port_names(name):
+    """ether[1-24] gives ether1 to ether24; a name without brackets is returned as it is."""
+    match = PORT_RANGE.fullmatch(name)
+    if not match:
+        return [name]
+    prefix, first, last, suffix = match.group(1), int(match.group(2)), int(match.group(3)), match.group(4)
+    if first > last or last - first + 1 > MAX_PORT_RANGE:
+        raise forms.ValidationError(f'A range runs from a lower to a higher number, at most {MAX_PORT_RANGE} ports.')
+    width = len(match.group(2)) if match.group(2).startswith('0') else 0
+    return [f'{prefix}{number:0{width}d}{suffix}' for number in range(first, last + 1)]
 
 
 def port_link(port):
@@ -100,6 +129,7 @@ def port_token(port):
 class PortForm(forms.Form):
     """A port together with the cable plugged into it."""
     name = forms.CharField(label='Port name', max_length=80, help_text='As labelled on the device, e.g. eno1 or Gi0/1.')
+    RANGE_HELP = ' To add several, put a range in brackets: ether[1-24] or Gi0/[1-48].'
     vlan = forms.ModelChoiceField(Vlan.objects.all(), label='Access VLAN', required=False, empty_label='None')
     peer_device = forms.ModelChoiceField(Device.objects.none(), label='Connected to device', required=False,
                                          empty_label='Not connected')
@@ -122,11 +152,25 @@ class PortForm(forms.Form):
         if not can_edit_link:
             self.fields['peer_device'].disabled = self.fields['peer_port'].disabled = True
         self.rights = rights
+        self.created_peer = None
+        self.names = []
+        for name in ('name', 'peer_port'):
+            self.fields[name].widget.attrs.update(LITERAL)
+        if not port.pk:
+            self.fields['name'].help_text += self.RANGE_HELP
+        self.fields['peer_port'].widget.attrs['list'] = 'peer-port-names'
 
     def clean_name(self):
         name = self.cleaned_data['name']
-        if NetworkPort.objects.filter(device_id=self.port.device_id, name__iexact=name).exclude(pk=self.port.pk).exists():
+        self.names = expand_port_names(name) if not self.port.pk else [name]
+        if any(len(each) > 80 for each in self.names):
+            raise forms.ValidationError('A port name can have at most 80 characters.')
+        taken = [each for each in self.names if NetworkPort.objects.filter(
+            device_id=self.port.device_id, name__iexact=each).exclude(pk=self.port.pk).exists()]
+        if len(taken) == 1 and len(self.names) == 1:
             raise forms.ValidationError('This device already has a port with that name.')
+        if taken:
+            raise forms.ValidationError(f'This device already has {", ".join(taken[:5])}.')
         return name
 
     def clean(self):
@@ -136,6 +180,9 @@ class PortForm(forms.Form):
         if bool(device) != bool(name):
             self.add_error('peer_port' if device else 'peer_device',
                            'Give both the device and its port, or leave both empty to disconnect.')
+            return data
+        if device and len(self.names) > 1:
+            self.add_error('peer_device', 'A cable is recorded for one port at a time. Add the ports first.')
             return data
         if not device:
             return data
@@ -158,15 +205,19 @@ class PortForm(forms.Form):
     def save(self):
         """Write the port and its cable. Call inside a transaction."""
         port = self.port
-        port.name = self.cleaned_data['name']
+        port.name = self.names[0] if len(self.names) > 1 else self.cleaned_data['name']
         if 'vlan' in self.fields:
             port.vlan = self.cleaned_data['vlan']
         port.full_clean()
         port.save()
+        for name in self.names[1:]:
+            NetworkPort.objects.create(device_id=port.device_id, name=name, vlan=port.vlan)
         target = None
         if self.peer_target:
             device, existing, name = self.peer_target
-            target = existing or NetworkPort.objects.create(device=device, name=name)
+            target = existing
+            if target is None:
+                target = self.created_peer = NetworkPort.objects.create(device=device, name=name)
         current = port_link(port)
         current_peer = port_peer(port)
         if (current_peer.pk if current_peer else None) != (target.pk if target else None):
@@ -269,6 +320,9 @@ class BaseAddressFormSet(BaseInlineFormSet):
 
     def add_fields(self, form, index):
         super().add_fields(form, index)
+        for name in ('ip', 'mac'):
+            form.fields[name].widget.attrs.update(LITERAL)
+        form.fields['mac'].widget.attrs['data-scan'] = ''
         if index is not None and index < self.initial_form_count() and not self.can_change:
             for name in ('ip', 'mac', 'role'):
                 form.fields[name].disabled = True

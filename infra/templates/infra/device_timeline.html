@@ -7,7 +7,7 @@
 <ol class="timeline">
 {% for event in events %}
 <li class="{% if event.kind == 'change' %}is-change{% elif event.up %}is-up{% else %}is-down{% endif %}"><time datetime="{{ event.timestamp|date:'c' }}">{{ event.timestamp|date:'Y-m-d H:i:s T' }}</time>
-{% if event.kind == 'change' %}<p><strong>Inventory change</strong> ({{ event.actor|default:'automatic' }})</p><p><span class="before">{{ event.before }}</span> → {{ event.after }}</p>
+{% if event.kind == 'change' %}<p><strong>Inventory change</strong> ({{ event.actor }})</p><p><span class="before">{{ event.before }}</span> → {{ event.after }}</p>
 {% else %}<p>Service <strong>{{ event.service.name }}</strong>: {% if event.up %}came back up{% else %}went down{% endif %}</p>
 {% endif %}</li>
 {% empty %}<li class="muted">No events recorded.</li>{% endfor %}

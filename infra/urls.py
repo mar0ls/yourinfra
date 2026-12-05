@@ -3,7 +3,8 @@ from django.contrib.auth.views import LogoutView
 from django.urls import path
 from django.views.generic import RedirectView
 
-from . import accounts_views, api_views, audit_views, device_parts_views as parts, inventory_views
+from . import accounts_views, api_views, audit_views, device_parts_views as parts, export_views, inventory_views
+from . import removal_views, token_views
 from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView, login_code, two_factor_settings
 from .health import healthz
@@ -29,6 +30,8 @@ urlpatterns = [
     path('devices/', inventory_views.device_list, name='device_list'),
     path('devices/add/', inventory_views.device_create, name='device_add'),
     path('devices/<int:pk>/edit/', inventory_views.device_edit, name='device_edit'),
+    path('devices/<int:pk>/delete/', removal_views.device_delete, name='device_delete'),
+    path('devices/<int:pk>/note/', inventory_views.device_note, name='device_note'),
     path('devices/<int:pk>/', views.device_detail, name='device'),
     path('devices/<int:pk>/card/', views.device_card, name='device_card'),
     path('devices/<int:pk>/timeline/', views.device_timeline, name='device_timeline'),
@@ -51,10 +54,13 @@ urlpatterns = [
     path('racks/<int:pk>/', views.rack_detail, name='rack'),
     path('racks/<int:pk>/labels/', views.rack_labels, name='rack_labels'),
     path('racks/<int:pk>/edit/', inventory_views.rack_edit, name='rack_edit'),
+    path('racks/<int:pk>/delete/', removal_views.rack_delete, name='rack_delete'),
     path('assistant/', views.assistant, name='assistant'),
     path('assistant/apply/', views.apply_move, name='apply_move'),
     path('import/', views.import_csv, name='import_csv'),
     path('import/template.csv', views.import_template, name='import_template'),
+    path('export/', export_views.export, name='export'),
+    path('tokens/', token_views.api_tokens, name='api_tokens'),
     path('api/v1/', api_views.api_index, name='api_index'),
     path('api/v1/token/', api_views.whoami, name='api_whoami'),
     path('api/v1/devices/', api_views.device_list, name='api_devices'),

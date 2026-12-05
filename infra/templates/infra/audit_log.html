@@ -10,6 +10,8 @@
   <div class="filter-grid">
     <div><label for="source">Source</label><select id="source" name="source"><option value="">Any</option>{% for value, label in sources %}<option value="{{ value }}"{% if filters.source == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div><label for="action">Action</label><select id="action" name="action"><option value="">Any</option>{% for value, label in actions %}<option value="{{ value }}"{% if filters.action == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="from">From</label><input type="date" id="from" name="from" value="{{ filters.from|date:'Y-m-d' }}"></div>
+    <div><label for="to">To</label><input type="date" id="to" name="to" value="{{ filters.to|date:'Y-m-d' }}"></div>
     <div><label for="kind">Record type</label><select id="kind" name="kind"><option value="">Any</option>{% for kind in kinds %}<option value="{{ kind }}"{% if filters.kind == kind %} selected{% endif %}>{{ kind }}</option>{% endfor %}</select></div>
   </div>
 </form>
@@ -26,7 +28,7 @@
       <td data-label="Source">{{ entry.get_source_display }}</td>
       <td data-label="Action">{{ entry.get_action_display }}</td>
       <td data-label="Record type">{{ entry.kind }}</td>
-      <td data-label="Record">{{ entry.label }}</td>
+      <td data-label="Record">{% if entry.link %}<a href="{{ entry.link }}">{{ entry.label }}</a>{% else %}{{ entry.label }}{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -42,5 +44,5 @@
   <div class="empty"><p>No audit entries match these filters.</p></div>
   {% endif %}
 </section>
-<p class="muted">Append-only. Entries name the record and the account, not the old and new values.</p>
+<p class="muted">Append-only. Entries name the record and the account, not the old and new values; a device's timeline shows those. Dates are in the server's time zone.</p>
 {% endblock %}

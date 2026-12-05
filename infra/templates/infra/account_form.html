@@ -35,7 +35,7 @@
       </fieldset>
       {% endfor %}
     </div>
-    <p class="muted">Administrator access and Django administration are reserved for administrators. API tokens are managed in Django administration.</p>
+    <p class="muted">Administrator access and Django administration are reserved for administrators. “Can add API token” lets the account create its own tokens under API tokens; they carry its permissions.</p>
   </section>
   <div class="form-actions"><button class="button primary">{% if creating %}Add account{% else %}Save changes{% endif %}</button><a class="button ghost" href="{% url 'accounts' %}">Cancel</a></div>
 </form>

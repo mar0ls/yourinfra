@@ -56,10 +56,11 @@
     <section class="panel" aria-labelledby="notes-title">
       <div class="panel-head"><h2 id="notes-title">Notes</h2></div>
       {% if device.notes %}<p class="preserve">{{ device.notes }}</p>{% else %}<p class="muted">No notes.</p>{% endif %}
+      {% if perms.infra.change_device %}<form method="post" action="{% url 'device_note' device.pk %}" class="quick-note">{% csrf_token %}<label for="quick-note">Add a note</label><textarea id="quick-note" name="note" rows="2" maxlength="1000" required></textarea><p class="muted">Saved with the date and your name, below the existing notes.</p><button class="button">Add note</button></form>{% endif %}
     </section>
     <section class="panel" aria-labelledby="changes-title">
       <div class="panel-head"><h2 id="changes-title">Inventory change history</h2><a href="{% url 'device_timeline' device.pk %}">Timeline</a></div>
-      <ul class="feed">{% for change in changes %}<li><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.actor|default:'automatic' }}</span></li>{% empty %}<li class="muted">No entries.</li>{% endfor %}</ul>
+      <ul class="feed">{% for change in changes %}<li><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.who }}</span></li>{% empty %}<li class="muted">No entries.</li>{% endfor %}</ul>
     </section>
   </div>
 </div>

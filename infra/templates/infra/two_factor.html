@@ -10,21 +10,29 @@
   <h2 id="recovery">Recovery codes</h2>
   <p>Each works once if the authenticator is unavailable. Store them now, for example in your password manager: <strong>they are not shown again.</strong></p>
   <ul class="recovery-codes">{% for code in recovery_codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+  <p class="copy-row">Copy all codes {% include 'infra/_copy.html' with value=recovery_codes|join:' ' %}</p>
   <p><a class="button primary" href="{% url 'dashboard' %}">I have stored them</a></p>
 </section>
 {% elif active %}
+<section class="panel narrow" aria-labelledby="manage">
+  <h2 id="manage">Two-factor sign-in is on</h2>
+  <p>{{ remaining }} recovery code{{ remaining|pluralize }} left. API tokens are not affected: they are separate credentials.</p>
+</section>
+{% for form_action in actions %}
 <form method="post" action="{{ action_url }}" class="record-form narrow">
   {% csrf_token %}
-  <section class="panel" aria-labelledby="manage">
-    <h2 id="manage">Two-factor sign-in is on</h2>
-    <p>{{ remaining }} recovery code{{ remaining|pluralize }} left. API tokens are not affected: they are separate credentials.</p>
+  <section class="panel" aria-labelledby="{{ form_action.name }}-title">
+    <h2 id="{{ form_action.name }}-title">{{ form_action.title }}</h2>
+    <p class="muted">{{ form_action.text }}</p>
     <div class="form-grid single">
-      <div class="field"><label for="id_password">Current password</label><input type="password" name="password" id="id_password" autocomplete="current-password" required></div>
-      <div class="field"><label for="id_code">Code from the app, or a recovery code</label><input type="text" name="code" id="id_code" maxlength="64" autocomplete="one-time-code" spellcheck="false" required></div>
+      <div class="field"><label for="{{ form_action.name }}-password">Current password</label><input type="password" name="password" id="{{ form_action.name }}-password" autocomplete="current-password" required></div>
+      <div class="field"><label for="{{ form_action.name }}-code">Code from the app, or a recovery code</label><input type="text" name="code" id="{{ form_action.name }}-code" maxlength="64" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required></div>
     </div>
+    <input type="hidden" name="action" value="{{ form_action.name }}">
+    <div class="form-actions"><button class="button {{ form_action.style }}">{{ form_action.button }}</button></div>
   </section>
-  <div class="form-actions"><button class="button primary" name="action" value="codes">New recovery codes</button>{% if not required %}<button class="button danger" name="action" value="disable">Turn off</button>{% endif %}</div>
 </form>
+{% endfor %}
 {% elif pending %}
 <form method="post" action="{{ action_url }}" class="record-form narrow">
   {% csrf_token %}
@@ -32,7 +40,8 @@
     <h2 id="scan">Add the account to your app</h2>
     <p>Scan the code with an authenticator app (Aegis, Google Authenticator, 1Password, KeePassXC), or type the key.</p>
     <div class="totp-qr" role="img" aria-label="QR code with the authenticator key">{{ qr_svg }}</div>
-    <p>Key: <code class="totp-key">{{ secret }}</code></p>
+    <p>Key: <code class="totp-key">{{ secret }}</code> {% include 'infra/_copy.html' with value=secret_raw %}</p>
+    <p>On this phone: <a href="{{ otpauth }}">open the key in your authenticator app</a>.</p>
     <div class="form-grid single">
       <div class="field"><label for="id_code">6-digit code shown by the app</label><input type="text" name="code" id="id_code" maxlength="12" inputmode="numeric" autocomplete="one-time-code" required></div>
     </div>

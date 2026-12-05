@@ -463,3 +463,23 @@ section.narrow { max-width: 44rem; }
   .labels { gap: 8mm; }
   .label { border: 1px dashed #777; }
 }
+
+/* Keep the focused field clear of the sticky header and the sticky save bar, also with a phone keyboard open. */
+html { scroll-padding: 4.5rem 0 5.5rem; }
+.copy-row { display: flex; align-items: center; gap: .5rem; }
+@media (max-width: 44rem) {
+  .subtitle, .data code, .page-head h1 { overflow-wrap: anywhere; }
+}
+@media print { .no-print { display: none; } }
+.alert-info { background: var(--accent-soft); border-color: transparent; }
+.alert-info .icon { color: var(--primary); }
+.rack-cell a.rack-place { opacity: 1; background: var(--accent-soft); color: var(--primary); font-weight: 600; }
+.quick-note { display: grid; gap: var(--space-2); margin-top: var(--space-4); }
+.quick-note .button { justify-self: start; }
+.token-value { overflow-wrap: anywhere; }
+.scan-dialog { max-width: min(30rem, 94vw); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); color: inherit; }
+.scan-dialog video { display: block; width: 100%; border-radius: var(--radius); background: #000; }
+.scan-dialog p { margin: var(--space-3) 0; }
+.scan-field { display: flex; gap: var(--space-2); align-items: stretch; }
+.scan-field > input { flex: 1; min-width: 0; }
+.panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }

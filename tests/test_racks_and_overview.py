@@ -89,7 +89,7 @@ class RackForms(Base):
         rack = Rack.objects.create(name='R1', location='Lab', units=2)
         Device.objects.create(asset_id='A', name='Front', rack=rack, start_u=1, face='front')
         response = self.client.get(f'/racks/{rack.pk}/')
-        self.assertContains(response, f'/devices/add/?rack={rack.pk}&amp;start_u=2&amp;face=both')
+        self.assertContains(response, f'/devices/add/?rack={rack.pk}&amp;start_u=2&amp;face=front')
         self.assertContains(response, f'/devices/add/?rack={rack.pk}&amp;start_u=1&amp;face=rear')
         self.grant('view_device', 'view_rack')
         self.assertNotContains(self.client.get(f'/racks/{rack.pk}/'), '/devices/add/')

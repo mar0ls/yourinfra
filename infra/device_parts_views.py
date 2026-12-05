@@ -9,7 +9,7 @@ from django.views.decorators.http import require_http_methods
 
 from .changes import note_change
 from .forms import PortForm, ServiceForm, port_link, port_peer, port_token, service_token
-from .models import Device, NetworkPort, Service
+from .models import Device, NetworkLink, NetworkPort, Service
 
 PORT_VIEW = ('infra.view_device', 'infra.view_networkport', 'infra.view_networklink')
 SERVICE_VIEW = ('infra.view_device', 'infra.view_service')
@@ -23,11 +23,27 @@ def port_rights(user):
         ('delete_link', 'delete_networklink'), ('view_vlan', 'view_vlan'))}
 
 
-def render_form(request, device, form, *, title, back, submit, state='', conflict='', status=200):
+def render_form(request, device, form, *, title, back, submit, state='', conflict='', status=200, ports=None):
     return render(request, 'infra/part_form.html', {
         'device': device, 'form': form, 'title': title, 'back': back, 'submit': submit,
-        'state': state, 'conflict': conflict, 'reload': request.path,
+        'state': state, 'conflict': conflict, 'reload': request.path, 'peer_ports': ports,
     }, status=status)
+
+
+PORT_LIST_LIMIT = 5000
+
+
+def ports_by_device():
+    """Port names per device, with what each is connected to, for the "port on that device" suggestions."""
+    peers = {}
+    for link in NetworkLink.objects.select_related('port_a__device', 'port_b__device')[:PORT_LIST_LIMIT]:
+        peers[link.port_a_id] = f'{link.port_b.device.name} {link.port_b.name}'
+        peers[link.port_b_id] = f'{link.port_a.device.name} {link.port_a.name}'
+    ports = {}
+    for pk, device_id, name in NetworkPort.objects.order_by('device_id', 'name').values_list(
+            'pk', 'device_id', 'name')[:PORT_LIST_LIMIT]:
+        ports.setdefault(str(device_id), []).append([name, peers.get(pk, '')])
+    return ports
 
 
 @login_required
@@ -79,7 +95,12 @@ def port_editor(request, device_pk, port_pk):
                         affected += [peer.device_id for peer in (old_peer, new_peer) if peer]
                     note_change(affected, request.user,
                                 'Network port added' if port_pk is None else 'Network port or cabling changed')
-                    messages.success(request, f'Port {port.name} saved.')
+                    created = form.created_peer
+                    if len(form.names) > 1:
+                        messages.success(request, f'{len(form.names)} ports added, {form.names[0]} to {form.names[-1]}.')
+                    else:
+                        messages.success(request, f'Port {port.name} saved.' + (
+                            f' Port {created.name} was created on {created.device}.' if created else ''))
                     return redirect(back)
     except ValidationError as exc:
         conflict, status = '; '.join(exc.messages), 409
@@ -87,7 +108,7 @@ def port_editor(request, device_pk, port_pk):
         conflict, status = CONCURRENT, 409
     return render_form(request, device, form, title='Add port' if port_pk is None else 'Edit port', back=back,
                        submit='Add port' if port_pk is None else 'Save port', state=token, conflict=conflict,
-                       status=status)
+                       status=status, ports=ports_by_device() if 'peer_device' in form.fields else None)
 
 
 @login_required

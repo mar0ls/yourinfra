@@ -5,11 +5,11 @@ from datetime import timedelta
 from heapq import nsmallest
 from io import BytesIO
 from ipaddress import ip_address
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import qrcode
-from django.contrib import messages
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -172,6 +172,18 @@ def address_rows(device, user):
             for address in addresses]
 
 
+def device_url(request, device):
+    """The address a printed code points to: YOURINFRA_PUBLIC_URL if set, else the one in use."""
+    path = reverse('device', args=[device.pk])
+    base = settings.YOURINFRA_PUBLIC_URL.rstrip('/')
+    return f'{base}{path}' if base else request.build_absolute_uri(path)
+
+
+def loopback_target(url):
+    host = (urlsplit(url).hostname or '').lower()
+    return host == 'localhost' or host.startswith('127.') or host == '::1'
+
+
 def qr_svg(url):
     qr = qrcode.make(url, image_factory=SvgPathImage)
     buffer = BytesIO()
@@ -184,8 +196,9 @@ def qr_svg(url):
 @require_safe
 def device_card(request, pk):
     device = get_object_or_404(Device, pk=pk)
-    target = request.build_absolute_uri(reverse('device', args=[device.pk]))
-    return render(request, 'infra/device_card.html', {'device': device, 'qr_svg': qr_svg(target)})
+    target = device_url(request, device)
+    return render(request, 'infra/device_card.html', {'device': device, 'qr_svg': qr_svg(target),
+                                                      'loopback': loopback_target(target)})
 
 
 TIMELINE_LIMIT = 50
@@ -193,7 +206,7 @@ TIMELINE_SAMPLES = 500
 
 
 def device_timeline_events(device, *, can_view_services):
-    events = [{'kind': 'change', 'timestamp': change.timestamp, 'actor': change.actor,
+    events = [{'kind': 'change', 'timestamp': change.timestamp, 'actor': change.who,
                'before': change.before, 'after': change.after}
               for change in device.changes.select_related('actor')[:TIMELINE_LIMIT]]
     if can_view_services:
@@ -313,7 +326,35 @@ def rack_detail(request, pk):
             for face in ('front', 'rear'):
                 if row[face] and row[face]['device']:
                     row[face]['state'] = worst_state(row[face]['device'])
-    return render(request, 'infra/rack.html', {'rack': rack, 'rows': rows, 'usage': rack_usage(rack)})
+    placing = placing_device(request)
+    if placing:
+        mark_places(rack, rows, placing)
+    return render(request, 'infra/rack.html', {'rack': rack, 'rows': rows, 'usage': rack_usage(rack),
+                                               'placing': placing})
+
+
+def placing_device(request):
+    """The device being moved when the rack view was opened to pick a unit for it."""
+    pk = request.GET.get('place', '')
+    if not (pk.isascii() and pk.isdecimal()) or not request.user.has_perm('infra.change_device'):
+        return None
+    return Device.objects.filter(pk=int(pk)).first()
+
+
+def mark_places(rack, rows, device):
+    """Mark the units where the device fits, counting its height, without the space it holds now."""
+    taken = {'front': set(), 'rear': set()}
+    for other in rack.device_set.all():
+        if other.pk != device.pk and other.start_u is not None:
+            for face in ('front', 'rear') if other.face == 'both' else (other.face,):
+                taken[face].update(range(other.start_u, other.start_u + other.height_u))
+    faces = ('front', 'rear') if device.face == 'both' else (device.face,)
+    for row in rows:
+        span = range(row['unit'], row['unit'] + device.height_u)
+        fits = span[-1] <= rack.units and not any(taken[face] & set(span) for face in faces)
+        cell = row[faces[0]]
+        if fits and cell is not None and not cell['device']:
+            cell['place'] = urlencode({'rack': rack.pk, 'start_u': row['unit'], 'face': device.face})
 
 
 @login_required
@@ -321,10 +362,13 @@ def rack_detail(request, pk):
 @require_safe
 def rack_labels(request, pk):
     rack = get_object_or_404(Rack, pk=pk)
-    labels = [{'device': device,
-               'qr_svg': qr_svg(request.build_absolute_uri(reverse('device', args=[device.pk])))}
+    labels = [{'device': device, 'url': device_url(request, device)}
               for device in rack.device_set.order_by('start_u', 'name')]
-    return render(request, 'infra/rack_labels.html', {'rack': rack, 'labels': labels})
+    for label in labels:
+        label['qr_svg'] = qr_svg(label['url'])
+    target = labels[0]['url'] if labels else device_url(request, Device(pk=0))
+    return render(request, 'infra/rack_labels.html', {
+        'rack': rack, 'labels': labels, 'base': target.rsplit('/devices/', 1)[0], 'loopback': loopback_target(target)})
 
 
 def assistant_turn_summary(context):
@@ -393,7 +437,7 @@ def assistant(request):
                 action = validated(direct_action(question) or model_action(question))
                 if action['action'] == 'status':
                     if not request.user.has_perm('infra.view_service'):
-                        raise PermissionDenied
+                        raise ValidationError('Your account cannot view service status.')
                     context.update(services_context())
                     context['show_status'] = True
                 elif action['action'] == 'lookup':
@@ -404,7 +448,7 @@ def assistant(request):
                 elif action['action'] == 'move':
                     context.update(move_draft(request, action))
                 else:
-                    context['error'] = 'Provide a device identifier or pick one of the example commands.'
+                    context['error'] = 'Unknown command. Try search SRV-01, status or move SRV-01 #1 U7.'
             except (ValidationError, ValueError, OSError) as exc:
                 context['error'] = '; '.join(exc.messages) if isinstance(exc, ValidationError) else 'The question could not be interpreted. Try one of the commands below.'
                 status = 400
@@ -556,10 +600,16 @@ def import_csv(request):
             request.session['csv_stage_v2'] = {'token': token, 'rows': rows, 'plan': plan}
             context.update(rows=plan, approval=signing.dumps(token, salt='infra.csv'),
                            needs_confirmation=any(item['shared_with'] for item in plan))
-        except (UnicodeError, csv.Error, signing.BadSignature):
-            context['error'] = 'Invalid UTF-8 CSV, or its preview has expired.'
+        except csv.Error as exc:
+            context['error'] = f'The file could not be read as CSV: {exc}.'
             status = 400
-        except (IntegrityError, OperationalError, ValidationError):
+        except signing.BadSignature:
+            context['error'] = 'The preview has expired. Upload the file again.'
+            status = 400
+        except ValidationError as exc:
+            context['error'] = f'Nothing was imported. {" ".join(exc.messages)} Upload the file again to check the current state.'
+            status = 409
+        except (IntegrityError, OperationalError):
             context['error'] = 'Conflict while saving. Upload the file again to check the current state.'
             status = 409
         except ValueError as exc:
@@ -571,3 +621,5 @@ def import_csv(request):
 def require_import_update_permission(request, plan):
     if any(item['action'] == 'update' for item in plan) and not request.user.has_perm('infra.change_device'):
         raise PermissionDenied
+    if any('rack' in item['fields'] for item in plan) and not request.user.has_perm('infra.view_rack'):
+        raise ValueError('Placing devices in racks needs permission to view racks. Leave the rack column empty.')

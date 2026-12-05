@@ -6,6 +6,8 @@
   <div><h1>Labels for {{ rack }}</h1><p class="subtitle">One per device; the QR code opens its page.</p></div>
   <div class="actions"><button type="button" class="button primary" data-print>{% include 'infra/_icon.html' with name='download' %}Print</button><a class="button ghost" href="{% url 'rack' rack.pk %}">Back to rack</a></div>
 </div>
+{% if loopback %}<p class="alert alert-warning no-print">{% include 'infra/_icon.html' with name='alert' %}<span>The codes point to {{ base }}, which other devices cannot open. Open this page by the address phones use, or set <code>YOURINFRA_PUBLIC_URL</code>.</span></p>
+{% elif labels %}<p class="muted no-print">The codes point to {{ base }}.</p>{% endif %}
 {% if labels %}
 <ul class="labels">
   {% for label in labels %}

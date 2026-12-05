@@ -23,7 +23,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
 ]
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware', 'infra.security.RequestSizeLimit',
+    'django.middleware.security.SecurityMiddleware', 'infra.security.ApiErrors', 'infra.security.RequestSizeLimit',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.common.CommonMiddleware', 'django.middleware.csrf.CsrfViewMiddleware',
@@ -117,6 +117,7 @@ if EMAIL_USE_TLS and EMAIL_USE_SSL:
 EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = os.getenv('YOURINFRA_NOTIFY_FROM', 'yourinfra@localhost')
 LOGIN_URL = 'login'
+CSRF_FAILURE_VIEW = 'infra.auth_views.csrf_failure'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
 # Opt-in, not tied to DEBUG: secure cookies would lock out plain-HTTP installs.

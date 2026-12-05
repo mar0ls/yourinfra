@@ -1,0 +1,16 @@
+{% extends 'infra/base.html' %}
+{% block title %}Remove rack {{ rack }} · YourInfra{% endblock %}
+{% block body %}
+<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'rack_list' %}">Racks</a><span aria-hidden="true">/</span><a href="{{ back }}">{{ rack.name }}</a></nav>
+<section class="panel message-page">
+  <h1>Remove rack {{ rack }}?</h1>
+  {% if conflict %}<p class="alert alert-danger" role="alert">{{ conflict }}</p>{% endif %}
+  {% if devices %}
+  <p>{{ devices }} device{{ devices|pluralize }} {{ devices|pluralize:"is,are" }} still in this rack. Move {{ devices|pluralize:"it,them" }} to another rack or remove {{ devices|pluralize:"it,them" }} first.</p>
+  <p class="actions"><a class="button" href="{% url 'device_list' %}?rack={{ rack.pk }}">List the devices</a><a class="button ghost" href="{{ back }}">Back</a></p>
+  {% else %}
+  <p class="muted">The rack is empty. The audit log keeps a record of the removal.</p>
+  <form method="post" class="actions">{% csrf_token %}<input type="hidden" name="state" value="{{ state }}"><button class="button danger">Remove rack</button><a class="button ghost" href="{{ back }}">Cancel</a></form>
+  {% endif %}
+</section>
+{% endblock %}

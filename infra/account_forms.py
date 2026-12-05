@@ -6,8 +6,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
-from . import two_factor
+from . import throttle, two_factor
 
 User = get_user_model()
 INFRA_PERMISSIONS = Permission.objects.none()  # replaced in __init__ so migrations can import this module
@@ -23,12 +24,18 @@ MANAGED_CODENAMES = frozenset({
     'view_networklink', 'add_networklink', 'delete_networklink',
     'view_service', 'add_service', 'change_service', 'delete_service',
     'view_auditentry',
+    'add_apitoken',
 })
 
 
+ACCOUNT_CODENAMES = frozenset({'view_user', 'add_user', 'change_user', 'delete_user'})
+
+
 def managed_permissions():
-    return (Permission.objects.filter(content_type__app_label='infra', codename__in=MANAGED_CODENAMES)
-            .select_related('content_type').order_by('content_type__model', 'codename'))
+    return (Permission.objects.filter(
+        Q(content_type__app_label='infra', codename__in=MANAGED_CODENAMES)
+        | Q(content_type__app_label='auth', content_type__model='user', codename__in=ACCOUNT_CODENAMES))
+        .select_related('content_type').order_by('content_type__model', 'codename'))
 
 
 def held_permission_ids(user):
@@ -127,6 +134,21 @@ class AccountForm(forms.ModelForm):
                 self.add_error('is_active', 'At least one active administrator must remain.')
         return data
 
+    def summary(self, permissions_changed):
+        """What an edit changed, for the audit log; never the values of secrets."""
+        parts = []
+        if 'is_active' in self.changed_data:
+            parts.append('enabled' if self.cleaned_data['is_active'] else 'disabled')
+        if self.password_changed:
+            parts.append('new password')
+        if permissions_changed:
+            parts.append('permissions')
+        if {'is_staff', 'is_superuser'} & set(self.changed_data):
+            parts.append('administrator access')
+        if {'username', 'first_name', 'last_name', 'email'} & set(self.changed_data):
+            parts.append('details')
+        return ', '.join(parts)
+
     def save(self, commit=True):
         account = super().save(commit=False)
         password = self.cleaned_data.get('password1')
@@ -145,4 +167,6 @@ class AccountForm(forms.ModelForm):
             account.user_permissions.add(*selected)
             if self.cleaned_data.get('reset_two_factor'):
                 two_factor.disable(account)
+            if password:
+                throttle.unlock(account.get_username())
         return account

@@ -25,6 +25,18 @@
     button.addEventListener('click', addRow);
   }
 
+  // The link to the rack view follows the rack chosen in the form.
+  var pick = document.getElementById('pick-unit');
+  var rack = document.getElementById('id_rack');
+  if (pick && rack) {
+    var follow = function () {
+      pick.hidden = !rack.value;
+      if (rack.value) pick.href = '/racks/' + encodeURIComponent(rack.value) + '/?place=' + pick.dataset.place;
+    };
+    rack.addEventListener('change', follow);
+    follow();
+  }
+
   if (fill && network && status) {
     fill.addEventListener('click', function () {
       var fields = Array.prototype.slice.call(document.querySelectorAll('#address-rows input[name$="-ip"]'));

@@ -37,7 +37,7 @@ class ImportWithDuplicateAddresses(TestCase):
         preview = self.preview('asset_id,name,ip\nLAB-02,Second,192.0.2.9\n')
         Device.objects.get(asset_id='LAB-01').addresses.create(ip='192.0.2.9')
         response = self.client.post('/import/', {'approval': preview.context['approval']})
-        self.assertContains(response, 'Conflict while saving', status_code=409)
+        self.assertContains(response, 'Nothing was imported', status_code=409)
         self.assertEqual(Device.objects.count(), 1)
 
     def test_a_device_keeping_its_own_ip_is_not_flagged(self):

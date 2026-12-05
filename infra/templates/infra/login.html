@@ -7,6 +7,7 @@
   <p class="muted">IT infrastructure inventory — sign in to see racks, devices and service status.</p>
   {% if throttle_error %}
   <p class="error" role="alert">{{ throttle_error }}</p>
+  <p><a class="button" href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Back to sign-in</a></p>
   {% else %}
   <form method="post" action="{% url 'login' %}">
     {% csrf_token %}

@@ -33,6 +33,33 @@ class RequestSizeLimit:
         return self.get_response(request)
 
 
+class ApiErrors:
+    """Errors under /api/ answer JSON, whichever layer produced them."""
+
+    MESSAGES = {400: 'Bad request.', 403: 'Forbidden.', 404: 'Not found.', 405: 'Method not allowed.',
+                413: f'The request body is too large; the limit is {MAX_REQUEST_BYTES // 1024} KiB.',
+                500: 'Internal error. The request was logged.'}
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if not request.path_info.startswith('/api/'):
+            return response
+        if response.status_code in (301, 308) and request.method not in ('GET', 'HEAD'):
+            # A client would follow the slash redirect without its body.
+            return JsonResponse({'detail': 'Not found. API paths end with a slash.'}, status=404)
+        if response.status_code < 400 or response.get('Content-Type', '').startswith('application/json'):
+            return response
+        status = response.status_code
+        replacement = JsonResponse({'detail': self.MESSAGES.get(status, 'The request failed.')}, status=status)
+        for header, value in response.items():
+            if header.lower() not in ('content-type', 'content-length'):
+                replacement[header] = value
+        return replacement
+
+
 class SecurityHeaders:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -40,7 +67,7 @@ class SecurityHeaders:
     def __call__(self, request):
         response = self.get_response(request)
         response.headers.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
-        response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+        response.headers.setdefault('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()')
         if request.user.is_authenticated and response.get('Content-Type', '').startswith('text/html'):
             response.headers.setdefault('Cache-Control', 'private, no-store')
         return response

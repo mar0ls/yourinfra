@@ -7,6 +7,8 @@
   <div class="actions">
     {% if device.rack_id and perms.infra.view_rack %}<a class="button" href="{% url 'rack' device.rack_id %}">{% include 'infra/_icon.html' with name='rack' %}Rack view</a>{% endif %}
     {% if perms.infra.change_device %}<a class="button primary" href="{% url 'device_edit' device.pk %}">{% include 'infra/_icon.html' with name='edit' %}Edit device</a>{% endif %}
+    {% if perms.infra.delete_device %}<a class="button ghost" href="{% url 'device_delete' device.pk %}">{% include 'infra/_icon.html' with name='trash' %}Remove</a>{% endif %}
+    {% if perms.infra.view_auditentry %}<a class="button ghost" href="{% url 'audit_log' %}?q={{ device.asset_id|urlencode }}">{% include 'infra/_icon.html' with name='history' %}Audit log</a>{% endif %}
   </div>
 </div>
 {% with current=request.resolver_match.url_name %}

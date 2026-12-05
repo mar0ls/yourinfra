@@ -89,7 +89,8 @@ class ApiInputValidation(TestCase):
 
     def test_oversized_numbers_in_urls_do_not_crash(self):
         huge = 10 ** 30
-        self.assertEqual(self.client.get(f'/api/v1/devices/?page={huge}', **self.auth).status_code, 200)
+        self.assertEqual(self.client.get(f'/api/v1/devices/?page={huge}', **self.auth).status_code, 400)
+        self.assertEqual(self.client.get('/api/v1/devices/?page=1000000', **self.auth).status_code, 200)
         for resource in ('racks', 'services', 'subnets'):
             with self.subTest(resource=resource):
                 self.assertEqual(self.client.get(f'/api/v1/{resource}/{huge}/', **self.auth).status_code, 404)
