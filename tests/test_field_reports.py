@@ -1,9 +1,13 @@
 """Fixes from the review of 0.0.1: import, search, records, accounts, API, labels and restore."""
 import io
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -237,3 +241,49 @@ class Restore(TestCase):
                     call_command('restore_db', 'backup.enc', skip_checks=False)
             finally:
                 connection.settings_dict['NAME'] = name
+
+    def test_restores_a_backup_and_keeps_the_replaced_database(self):
+        # The test database is in memory, so the commands run against a file in a separate process.
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            database = folder / 'yourinfra.sqlite3'
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('POSTGRES_', 'YOURINFRA_'))}
+            env.update(YOURINFRA_DEBUG='1', YOURINFRA_DB=str(database))
+            (folder / 'passphrase').write_text('long-enough-passphrase\n')
+            secret = ['--passphrase-file', str(folder / 'passphrase')]
+
+            def manage(*args, stdin=None):
+                return subprocess.run([sys.executable, str(settings.BASE_DIR / 'manage.py'), *args], env=env,
+                                      stdin=stdin, capture_output=True, timeout=120)
+
+            def add(asset):
+                manage('shell', '-c', f"from infra.models import Device; Device.objects.create(asset_id='{asset}', name='x')")
+
+            def assets():
+                with sqlite3.connect(database) as check:
+                    return sorted(row[0] for row in check.execute('select asset_id from infra_device'))
+
+            self.assertEqual(manage('migrate', '-v', '0').returncode, 0)
+            add('KEPT-1')
+            self.assertEqual(manage('backup_db', str(folder / 'backup.enc'), *secret).returncode, 0)
+            add('LATER-1')
+
+            refused = manage('restore_db', str(folder / 'backup.enc'), '--replace', '--passphrase-file', '/nonexistent')
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(assets(), ['KEPT-1', 'LATER-1'])
+
+            restored = manage('restore_db', str(folder / 'backup.enc'), '--replace', *secret)
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertEqual(assets(), ['KEPT-1'])
+            previous, = folder.glob('yourinfra.sqlite3.before-restore-*')
+            with sqlite3.connect(previous) as check:
+                self.assertEqual(check.execute('select count(*) from infra_device').fetchone()[0], 2)
+
+            plain = folder / 'plain.sqlite3'
+            self.assertEqual(manage('backup_db', str(plain), '--plain').returncode, 0)
+            add('LATER-2')
+            with plain.open('rb') as stream:
+                from_stdin = manage('restore_db', '-', '--plain', '--replace', stdin=stream)
+            self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
+            self.assertEqual(assets(), ['KEPT-1'])
