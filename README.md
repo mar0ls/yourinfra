@@ -39,6 +39,8 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 - CSV import with a preview, a JSON API with per-user tokens, discovery from DHCP leases, LLDP and Proxmox VE.
 - Printable QR labels for a whole rack, and a JSON or importer-compatible CSV export.
 - Accounts, permissions and the audit log edited in the application; API tokens stay in `/admin/`.
+- Two-factor sign-in with an authenticator app and recovery codes, optional or required for everyone.
+- Sign-in, API and request limits, and backups encrypted with a passphrase.
 - An overview that points out expired warranties, duplicate addresses, devices without a location and ports without a cable, with an optional ntfy or e-mail digest.
 - Optional service state from an external monitor and an optional assistant.
 
@@ -71,6 +73,10 @@ services:
       YOURINFRA_HSTS_SUBDOMAINS: ${YOURINFRA_HSTS_SUBDOMAINS:-}
       YOURINFRA_HSTS_PRELOAD: ${YOURINFRA_HSTS_PRELOAD:-}
       YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
+      YOURINFRA_REQUIRE_2FA: ${YOURINFRA_REQUIRE_2FA:-}
+      YOURINFRA_RATE_LIMIT: ${YOURINFRA_RATE_LIMIT:-}
+      YOURINFRA_API_RATE_LIMIT: ${YOURINFRA_API_RATE_LIMIT:-}
+      YOURINFRA_ASSISTANT_RATE_LIMIT: ${YOURINFRA_ASSISTANT_RATE_LIMIT:-}
     volumes:
       - yourinfra-data:/data
 
@@ -148,12 +154,30 @@ The audit log at `/audit/` records who created, changed or removed a device, add
 ```sh
 python manage.py export_inventory --format json --output /data/inventory.json
 python manage.py export_inventory --format csv --output /data/inventory.csv
-python manage.py backup_db /data/backup.sqlite3
+python manage.py backup_db /data/backup.sqlite3.enc   # asks for a passphrase
 ```
 
 `export_inventory` writes to standard output by default and needs `--output` and `--force` to replace a file. JSON holds racks, VLANs, networks, addresses, ports, cables and services; it does not contain accounts, tokens or history. CSV uses exactly the columns of the import template, so it can be imported again; it keeps one address per device and warns on stderr when the 200-row or 64 KiB import limits or the missing fields make that lossy. The CSV is the import format and is not escaped against spreadsheet formula injection; do not open it in a spreadsheet without checking it.
 
-`backup_db` copies the SQLite database with SQLite's online backup API, checks the copy and writes it with mode `0600`; without a destination it writes a timestamped file next to the database. In PostgreSQL use `pg_dump` instead. A backup contains password hashes and is not encrypted, so protect it like the database.
+### Backups
+
+`backup_db` copies the SQLite database with SQLite's online backup API, checks the copy and encrypts it with a passphrase of at least 12 characters (scrypt and AES-256-GCM). The passphrase is asked for, or read from `YOURINFRA_BACKUP_PASSPHRASE` or `--passphrase-file`. Without it the backup cannot be restored. Without a destination a timestamped file is written next to the database; `--plain` writes an unencrypted SQLite file instead.
+
+```sh
+export YOURINFRA_BACKUP_PASSPHRASE='...'                 # for cron, keep it in a file only root can read
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py backup_db /data/backup.sqlite3.enc --force
+docker compose cp app:/data/backup.sqlite3.enc ./
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py decrypt_backup - - < backup.sqlite3.enc > backup.sqlite3
+```
+
+With PostgreSQL encrypt the dump on its way out (`set -o pipefail`, so that a failed dump is noticed):
+
+```sh
+docker compose exec -T db pg_dump -U yourinfra -Fc yourinfra \
+  | docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py encrypt_backup - - > yourinfra.dump.enc
+```
+
+The running database is **not** encrypted by the application; only the authenticator secrets in it are, with a key derived from `YOURINFRA_SECRET_KEY`. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker or an encrypted ZFS dataset). Keep the secret key with your recovery material: after restoring with another key, two-factor sign-in works only with recovery codes until it is set up again.
 
 ## Permissions
 
@@ -273,7 +297,7 @@ python manage.py create_api_token <user> --name=<label>   # printed once, valid 
 curl -H "Authorization: Token $API_KEY" http://127.0.0.1:8000/api/v1/devices/
 ```
 
-A token has the permissions of its user and expires after the chosen time. It survives a password change; delete it in `/admin/` to revoke it.
+A token has the permissions of its user and expires after the chosen time. A new password for the account revokes its tokens; single tokens are deleted in `/admin/`. Tokens do not ask for a second factor, so keep them like passwords.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -292,7 +316,7 @@ A token has the permissions of its user and expires after the chosen time. It su
 
 Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`. Ports and cables use the same `view_device`, `view_networkport` and `view_networklink` combination as the application; VLANs need `view_device`, `view_subnet` and `view_vlan`. Removing a port that has a cable also needs `delete_networklink`.
 
-Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` on a device, port or VLAN requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. A port name is unique on its device, ignoring case; a busy port or a VLAN in use answers `409`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`.
+Lists are paginated (`?page=`, 50 per page) as `{count, next, previous, results}`. `PATCH` on a device, port or VLAN requires the `revision` from your last read and answers `409` if it is stale. Adding an IP held by another device answers `409` unless the body has `"allow_duplicate_ip": true`. A port name is unique on its device, ignoring case; a busy port or a VLAN in use answers `409`. Unknown fields and wrong JSON types answer `400`; a missing token `401`; a missing permission `403`. Over the request limit the answer is `429` with `Retry-After`; a write that lost a race with another answers `409`, or `503` if the database stayed busy.
 
 ## Assistant
 
@@ -312,10 +336,15 @@ To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_
 | `YOURINFRA_HSTS_SUBDOMAINS`, `YOURINFRA_HSTS_PRELOAD` | `1` to include subdomains or request preload |
 | `YOURINFRA_TRUSTED_PROXIES` | Proxy addresses or networks whose `X-Forwarded-For` is believed, comma separated |
 | `YOURINFRA_BIND` | Compose only: address the port is published on. Default `127.0.0.1` |
+| `YOURINFRA_REQUIRE_2FA` | `1` makes every account set up two-factor sign-in before using the application |
+| `YOURINFRA_RATE_LIMIT` | Requests per minute from one address. Default 600, `0` turns it off |
+| `YOURINFRA_API_RATE_LIMIT` | API requests per minute for one account. Default 120 |
+| `YOURINFRA_ASSISTANT_RATE_LIMIT` | Assistant questions per minute for one account. Default 20 |
+| `YOURINFRA_BACKUP_PASSPHRASE` | Passphrase for `backup_db`, `encrypt_backup` and `decrypt_backup` |
 | `YOURINFRA_DEBUG` | `1` for local development only |
 | `YOURINFRA_DB` | SQLite file (container: `/data/yourinfra.sqlite3`) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Use PostgreSQL |
-| `YOURINFRA_CACHE_DIR` | Sign-in throttle cache (container: `/data/cache`) |
+| `YOURINFRA_CACHE_DIR` | Sign-in and request counters (container: `/data/cache`) |
 | `YOURINFRA_STATIC_ROOT` | `collectstatic` target |
 | `YOURINFRA_UPTIME_URL`, `YOURINFRA_UPTIME_TOKEN` | External monitor |
 | `YOURINFRA_PROXMOX_URL`, `YOURINFRA_PROXMOX_TOKEN`, `YOURINFRA_PROXMOX_FINGERPRINT` | `sync_proxmox` |
@@ -338,6 +367,20 @@ The audit log at `/audit/` is read-only and needs `view_auditentry`.
 - 20 for one account, across addresses. Someone who knows an account name can therefore lock it out for a while.
 
 Sign-ins, failures and blocked attempts are logged with the account and address.
+
+### Two-factor sign-in
+
+"Two-factor sign-in" at the foot of the sidebar sets up an authenticator app (TOTP) and shows ten recovery codes, each usable once. From then on the password alone does not open a session, and sessions opened earlier end. Five wrong codes, or five wrong current passwords on the pages that ask for it, block further attempts in the same way as failed sign-ins.
+
+Set `YOURINFRA_REQUIRE_2FA=1` to require it for every account. For a lost authenticator without recovery codes an account manager can turn it off on the account's page, or on the host:
+
+```sh
+docker compose exec app python manage.py reset_2fa <user>
+```
+
+### Request limits
+
+Besides sign-ins, requests are limited per client address, per API account and per assistant user (see the configuration table), and an address that sends 20 refused API tokens in five minutes is blocked for the rest of that time. Behind a proxy set `YOURINFRA_TRUSTED_PROXIES`, or all users share one address limit.
 
 ## Development
 

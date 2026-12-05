@@ -12,7 +12,7 @@
 \newcommand{\appversion}{0.0.1}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
-\newcommand{\releasedate}{4 December 2026}
+\newcommand{\releasedate}{5 December 2026}
 
 \definecolor{teal}{HTML}{0B6E5F}
 \definecolor{ink}{HTML}{15201D}
@@ -123,6 +123,10 @@ services:
       YOURINFRA_HSTS_SUBDOMAINS: ${YOURINFRA_HSTS_SUBDOMAINS:-}
       YOURINFRA_HSTS_PRELOAD: ${YOURINFRA_HSTS_PRELOAD:-}
       YOURINFRA_TRUSTED_PROXIES: ${YOURINFRA_TRUSTED_PROXIES:-}
+      YOURINFRA_REQUIRE_2FA: ${YOURINFRA_REQUIRE_2FA:-}
+      YOURINFRA_RATE_LIMIT: ${YOURINFRA_RATE_LIMIT:-}
+      YOURINFRA_API_RATE_LIMIT: ${YOURINFRA_API_RATE_LIMIT:-}
+      YOURINFRA_ASSISTANT_RATE_LIMIT: ${YOURINFRA_ASSISTANT_RATE_LIMIT:-}
     volumes:
       - yourinfra-data:/data
 
@@ -198,17 +202,26 @@ shows a warning.
 
 \subsection{Backup, restore and upgrade}
 
-Back up while the application runs. The copy contains the whole inventory and password hashes. It is not encrypted: keep it somewhere safe or encrypt
-it, for example with \texttt{age} or \texttt{gpg}.
+Back up while the application runs. The backup is encrypted with a passphrase of at least 12 characters, which
+the command asks for; without it nothing can be restored.
 
 \begin{lstlisting}
-docker compose exec app python manage.py backup_db /data/backup.sqlite3
-docker compose cp app:/data/backup.sqlite3 ./backup.sqlite3
+docker compose exec app python manage.py backup_db /data/backup.sqlite3.enc
+docker compose cp app:/data/backup.sqlite3.enc ./
 \end{lstlisting}
 
-Without a destination the command writes a timestamped file next to the database; \texttt{--force} replaces an
-existing one. It copies with SQLite's online backup API, checks the copy, and writes it readable only by the
-application user.
+For cron, pass the passphrase in the environment, kept in a file that only the administrator can read:
+
+\begin{lstlisting}
+export YOURINFRA_BACKUP_PASSPHRASE='...'
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app \
+  python manage.py backup_db /data/backup.sqlite3.enc --force
+\end{lstlisting}
+
+\texttt{--passphrase-file} reads it from a file inside the container instead. Without a destination the command
+writes a timestamped file next to the database; \texttt{--force} replaces an existing one. It copies with SQLite's
+online backup API, checks the copy and encrypts it (scrypt and AES-256-GCM). \texttt{--plain} writes an
+unencrypted SQLite file, which contains the whole inventory and password hashes.
 
 \texttt{export\_inventory} writes the inventory for inspection or for moving it to another installation. JSON is
 complete but cannot be imported back; CSV uses the import columns and can be imported again, with one address per
@@ -220,7 +233,14 @@ docker compose exec app python manage.py export_inventory --format json --output
 docker compose cp app:/data/inventory.json ./
 \end{lstlisting}
 
-Restoring replaces everything recorded since the backup:
+Restoring replaces everything recorded since the backup. First decrypt it:
+
+\begin{lstlisting}
+docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app \
+  python manage.py decrypt_backup - - < backup.sqlite3.enc > backup.sqlite3
+\end{lstlisting}
+
+Then put it in place, and delete the decrypted file afterwards:
 
 \begin{lstlisting}
 docker compose stop app
@@ -242,7 +262,22 @@ To upgrade, make a backup first. With Compose, fetch the new release and run
 \texttt{docker compose up -d --build}. With the published image, remove the container (not the volume) and run it
 again with the new version. The database is migrated on start.
 
-With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use \texttt{pg\_dump} instead.
+With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use \texttt{pg\_dump} and encrypt
+the dump on its way out. \texttt{set -o pipefail} makes a failed dump noticed.
+
+\begin{lstlisting}
+set -o pipefail
+docker compose exec -T db pg_dump -U yourinfra -Fc yourinfra \
+  | docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app \
+    python manage.py encrypt_backup - - > yourinfra.dump.enc
+\end{lstlisting}
+
+\subsection{Data at rest}
+
+The running database is not encrypted by the application; only the authenticator secrets in it are, with a key
+derived from \texttt{YOURINFRA\_SECRET\_KEY}. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker
+or an encrypted ZFS dataset). Keep the secret key with your recovery material, apart from the backups: after a
+restore under another key, two-factor sign-in accepts only recovery codes until it is set up again.
 
 \section{Finding your way}
 
@@ -251,7 +286,7 @@ With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use
 After signing in you see the overview. The top bar holds search, the assistant and \ui{Add device}. The sidebar
 leads to \ui{Overview}, \ui{Devices}, \ui{Racks}, \ui{Networks}, \ui{Availability}, \ui{Assistant},
 \ui{CSV import}, \ui{Accounts} and \ui{Audit log} when the account has the permissions for them, and, for staff
-accounts, \ui{Administration}. At its foot are \ui{Change password}, the theme
+accounts, \ui{Administration}. At its foot are \ui{Change password}, \ui{Two-factor sign-in}, the theme
 switch and \ui{Sign out}. You only see the items your permissions allow (section~\ref{sec:permissions}).
 
 \shot{overview}{Overview: counts, services that need attention, upkeep, racks and recent changes.}
@@ -579,8 +614,9 @@ Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state
 \section{API}
 
 An administrator issues a token for an account. It is shown once and has that account's permissions. It expires
-after 365 days; \texttt{--days} changes that and \texttt{--no-expiry} removes the limit. It keeps working after a
-password change: delete it in \ui{Administration} to revoke it.
+after 365 days; \texttt{--days} changes that and \texttt{--no-expiry} removes the limit. A new password for the
+account revokes its tokens; single tokens are deleted in \ui{Administration}. A token does not ask for a second
+factor, so keep it like a password.
 
 \begin{lstlisting}
 docker compose exec app python manage.py create_api_token alex --name=scripts
@@ -629,7 +665,8 @@ need \perm{view\_device}, \perm{view\_subnet} and \perm{view\_vlan}. Removing a 
 \perm{delete\_networklink}. A duplicate port name is refused; a busy port or a VLAN in use is answered with 409.
 Other
 answers: 400 for unknown fields or wrong types, 401 without a valid token, 403 without permission, 404 for an
-unknown record.
+unknown record, 429 over a request limit (with \texttt{Retry-After}), and 409 or 503 for a write that lost a race
+with another.
 
 \section{Accounts and administration}
 
@@ -645,8 +682,9 @@ permission. Operators do not need staff status.
 An administrator can manage every account. Anyone else can give out only permissions they hold themselves, and can
 manage only accounts that hold nothing they lack and are not staff or administrators. The last active
 administrator cannot be disabled or removed, and you cannot disable or remove yourself. Your own password is
-changed under \ui{Change password}, which asks for the current one. A reset signs that account out everywhere;
-its API tokens keep working until they are deleted or the account is disabled.
+changed under \ui{Change password}, which asks for the current one. A new password signs the account out
+everywhere and revokes its API tokens. For an account that has lost its authenticator, its edit page offers
+\ui{Turn off two-factor sign-in}.
 
 Administration is still the place for API tokens and for deleting devices and racks.
 
@@ -674,7 +712,8 @@ Audit log & \perm{view\_auditentry} \\
 
 \subsection{Passwords}
 
-Everyone changes their own password under \ui{Change password}; other sessions of that account are signed out.
+Everyone changes their own password under \ui{Change password}; other sessions of that account are signed out and
+its API tokens are revoked.
 
 \shot[0.7\linewidth]{password}{Changing your password.}
 
@@ -682,6 +721,28 @@ An administrator resets a forgotten one:
 
 \begin{lstlisting}
 docker compose exec app python manage.py changepassword alex
+\end{lstlisting}
+
+\subsection{Two-factor sign-in}\label{sec:twofactor}
+
+\ui{Two-factor sign-in} adds a one-time code from an authenticator app (any TOTP app, such as Aegis, Google
+Authenticator, 1Password or KeePassXC). Choose \ui{Set up}, give your password, scan the code and confirm it with
+the six digits the app shows.
+
+\shot[0.86\linewidth]{two-factor-setup}{Setting up two-factor sign-in (a demonstration key).}
+
+Ten recovery codes are then shown once. Each replaces a code from the app one time; store them in a password
+manager or on paper. Sessions opened before this end. Signing in now takes two steps:
+
+\shot[0.5\linewidth]{signin-code}{The second step of signing in.}
+
+The same page makes new recovery codes or turns the feature off, asking for the password and a code. With
+\texttt{YOURINFRA\_REQUIRE\_2FA=1} every account must set it up before using the application, and cannot turn it
+off. Without an authenticator and recovery codes, an account manager can turn it off on the account's page, or the
+administrator can on the host:
+
+\begin{lstlisting}
+docker compose exec app python manage.py reset_2fa alex
 \end{lstlisting}
 
 \subsection{Audit log}\label{sec:audit}
@@ -707,15 +768,24 @@ Further attempts are blocked for 30 seconds, doubling up to 15 minutes, after 5 
 one address, 20 failures from one address, or 20 failures for one account. Someone who knows an account name can
 therefore lock it out for a while.
 
+Five wrong one-time codes, or five wrong current passwords on pages that ask for it, are blocked the same way.
+
+\subsection{Request limits}
+
+Per minute: 600 requests from one address, 120 API requests for one account and 20 assistant questions for one
+account. An address that sends 20 refused API tokens within five minutes is blocked for the rest of that time.
+Section~\ref{sec:settings} lists the variables. Behind a proxy set \texttt{YOURINFRA\_TRUSTED\_PROXIES}, or all
+users share one address limit.
+
 \subsection{Running it safely}
 
 \begin{itemize}
   \item Keep the application on a trusted network or a VPN, behind a TLS proxy (section~\ref{sec:network}).
   \item Use a long random secret key and a separate read-only Proxmox token.
   \item Read DHCP, LLDP and Proxmox previews before \texttt{--apply}.
-  \item Delete API tokens that are no longer needed, and after a password may have leaked.
-  \item Set rate limits on the proxy: the application refuses bodies over 1\,MiB but does not limit request rates.
-  \item Back up the data volume and control who can reach it; the database is not encrypted.
+  \item Turn on two-factor sign-in, at least for administrators, or require it (section~\ref{sec:twofactor}).
+  \item Delete API tokens that are no longer needed.
+  \item Put the data volume on an encrypted disk, control who can reach it, and keep encrypted backups elsewhere.
 \end{itemize}
 
 The threat model, with the findings that are still open, is in \texttt{docs/threat-model.md}.
@@ -732,14 +802,16 @@ Container stops at start & Read \texttt{docker compose logs app}; a secret key s
 refused. \\
 403 on sign-in or when saving & \texttt{YOURINFRA\_HTTPS=1} while using plain HTTP, or a proxy that does not pass
 \texttt{Host} and \texttt{X-Forwarded-Proto}. \\
-``Too many failed sign-ins'' & Wait for the time shown. \\
+``Too many failed sign-ins'', ``Too many wrong codes'' or ``Too many requests'' & Wait for the time shown. \\
+A correct one-time code is refused & The clock of the server or the phone is off by more than half a minute, or the
+code was already used; wait for the next one. \\
 No copy buttons & The page is opened over plain HTTP from another computer. \\
 States show ``Stale data'' & The synchronisation is not running, or runs less often than every three check
 intervals. \\
 \bottomrule
 \end{tabularx}
 
-\section{Settings}
+\section{Settings}\label{sec:settings}
 
 \begin{longtable}{@{}>{\ttfamily\small}p{0.47\linewidth}>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}
 \toprule
@@ -754,7 +826,12 @@ YOURINFRA\_TRUSTED\_PROXIES & Proxy addresses whose \texttt{X-Forwarded-For} is 
 YOURINFRA\_BIND & Compose: address the port is published on \\
 YOURINFRA\_DB & SQLite file \\
 POSTGRES\_HOST, \_PORT, \_DB, \_USER, \_PASSWORD & Use PostgreSQL \\
-YOURINFRA\_CACHE\_DIR & Sign-in counters \\
+YOURINFRA\_CACHE\_DIR & Sign-in and request counters \\
+YOURINFRA\_REQUIRE\_2FA & \texttt{1} requires two-factor sign-in \\
+YOURINFRA\_RATE\_LIMIT & Requests per minute and address (600; 0 is off) \\
+YOURINFRA\_API\_RATE\_LIMIT & API requests per minute and account (120) \\
+YOURINFRA\_ASSISTANT\_RATE\_LIMIT & Assistant questions per minute and account (20) \\
+YOURINFRA\_BACKUP\_PASSPHRASE & Passphrase of encrypted backups \\
 YOURINFRA\_STATIC\_ROOT & Static files directory \\
 YOURINFRA\_UPTIME\_URL, \_TOKEN & External monitor \\
 YOURINFRA\_PROXMOX\_URL, \_TOKEN, \_FINGERPRINT & Proxmox synchronisation \\
