@@ -365,9 +365,31 @@ Every error is a JSON object with `detail`; a validation error names the field, 
 
 Without a model it understands `search ABC1234`, `status` and `move LAB-01 #1 U7` (`#1` is the rack ID). A move is saved only after approval.
 
-To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_MODEL`. `YOURINFRA_AI_URL` overrides the local address for Ollama and vLLM; vLLM can use `YOURINFRA_VLLM_TOKEN`. OpenAI needs `YOURINFRA_ALLOW_CLOUD=1` and `OPENAI_API_KEY`. The typed question is sent to the model; inventory data is not.
+To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_MODEL`. `YOURINFRA_AI_URL` overrides the local address for Ollama and vLLM; vLLM can use `YOURINFRA_VLLM_TOKEN`. OpenAI needs `YOURINFRA_ALLOW_CLOUD=1` and `OPENAI_API_KEY`. Without the agent, the model turns the typed question into one of the commands above; only the question is sent to it, not inventory data.
 
-`YOURINFRA_AGENT=1` with a local Ollama (`127.0.0.1` or `::1`) enables read-only diagnostics of one device, for example "What happened on LAB-01 over the last hour?".
+### Agent
+
+`YOURINFRA_AGENT=1` turns the assistant into a chat that works through tools. Ask a question, or paste what you have (`dmidecode -t system` output, `show version`, a label, an invoice line) and ask it to add or fill in a device:
+
+```text
+Add this server to rack A, it is 2U:
+Manufacturer: Dell Inc.
+Product Name: PowerEdge R740
+Serial Number: 7XK2J93
+iDRAC at 192.0.2.15, MAC 4c:d9:8f:00:11:22
+```
+
+The model can search devices, read one device (without its notes), list racks and the units where a device fits, list networks and their unrecorded addresses, and get the next asset ID for a prefix such as `SRV`. It cannot write. A new device, fields to fill in, an address, ports or a move come back as a card that you save or ignore:
+
+- A card is checked like a row of the CSV import: it fills only empty fields of an existing device, and an IP held by another device needs a confirmation on the card.
+- A card belongs to your account and expires after 15 minutes. Saving is refused if the device changed in the meantime. Saved changes appear on the device timeline and in the audit log.
+- Serial numbers, Service Tags, IP and MAC addresses, and the asset ID of a new device are accepted only if they appear in your text or in a tool result. IP and MAC addresses from your text that no card uses are listed under the answer, and so are proposals the application refused.
+- The model is offered only the tools your permissions allow.
+- One question takes at most 10 steps and 90 seconds. A reverse proxy needs a read timeout above that.
+
+Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; OpenAI needs `YOURINFRA_ALLOW_CLOUD=1`. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 50 seconds for an example like the one above; a larger model takes fewer wrong turns.
+
+With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables read-only diagnostics of one device, for example "What happened on LAB-01 over the last hour?".
 
 ## Configuration
 

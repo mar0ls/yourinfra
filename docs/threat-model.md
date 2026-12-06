@@ -42,7 +42,7 @@ flowchart LR
   monitor -- states and samples --> cli
   pve -- guests and MACs --> cli
   device -- lease hostname, LLDP name --> cli
-  app -- typed question --> model
+  app -- typed question; with the agent, also tool results --> model
 ```
 
 Actors: an anonymous host on the network, an operator with limited permissions, an account manager, an auditor, an administrator, a token holder, a hostile LAN device, a compromised upstream service, and someone with access to the host or its volume.
@@ -68,7 +68,8 @@ Actors: an anonymous host on the network, an operator with limited permissions, 
 - `notify_attention` is opt-in, validates the ntfy URL, ignores proxies and redirects, uses a timeout, and sends counts and links rather than inventory names.
 - Field cards and rack labels need `view_device` (labels also `view_rack`), and their absolute URLs use `YOURINFRA_PUBLIC_URL` or the validated `Host`.
 - The 0.0.1 review re-ran, against a container: `javascript:` management URLs sent through the API, markup in names and vendors, CSRF without or with a wrong token, API permission checks with view-only and non-account-manager tokens, `X-Forwarded-For` without a trusted proxy, a session that skipped the second step, and a replayed one-time code. All held.
-- By design: the assistant accepts only four validated actions from a model, a move needs approval bound to the user and the device revision, and inventory data is not sent to the model.
+- By design: without the agent, the assistant accepts only four validated actions from a model, a move needs approval bound to the user and the device revision, and inventory data is not sent to the model.
+- The agent (`YOURINFRA_AGENT=1`) has read tools and propose tools only; the model is offered the tools the account's permissions allow. Proposals are signed for the account, expire after 15 minutes, are checked again when saved (the CSV import's plan comparison, port names, the move revision), and are saved only by the person. Tests cover a card used by another account, a second save of the same card, a device changed after the proposal, made-up identifiers, permissions and device notes not reaching the model.
 
 ## STRIDE
 
@@ -151,6 +152,7 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 | T27 | DoS | Low | `GET /api/v1/devices/<id>/ports/?vlan=` with a 20-digit number answered 500; several API errors came back as HTML (CSRF page for POST to read-only lists, 404, 413, 500). | Probe | Range-check the filter; answer JSON under `/api/` | Fixed. |
 | T28 | Tampering | Low | The documented restore could replace the database with an empty file after a failed decryption, because `decrypt_backup - - > file` creates the file first. | Probe: wrong passphrase left a 0-byte `backup.sqlite3`; the next documented step copies it over the database | A restore command that checks before it replaces | Fixed: `restore_db` decrypts, checks integrity and the schema, keeps the current database, then replaces it; on any error nothing changes. |
 | T29 | Disclosure, Repudiation | Low | Features added after 0.0.1 widen what a session can do: download the whole inventory, create API tokens, and remove a device with its history. | Design review | Gate each on permissions, ask for the password where a credential is created, log exports | Mitigated: CSV export needs `view_device` and JSON every view permission it contains; exports are logged with account and address. Tokens need `add_apitoken` and the current password, and are limited to the own account. Removal needs `delete_device` plus the delete permission of every part that goes, is refused on stale data, and is audited. |
+| T30 | Tampering, Disclosure | Low | With the agent, pasted text can carry instructions that steer the model (prompt injection), and the tools return device records (not notes) to the model. | Design review | Keep the model unable to write; check its values; keep the model local | Mitigated: the model only reads and proposes; identifiers it proposes must appear in the person's text or a tool result; every change is a card the person saves. A steered model can still propose wrong names or vendors on a card, or leave things out of its answer. Cloud models need `YOURINFRA_ALLOW_CLOUD=1`. |
 
 ## Accepted by design
 
@@ -160,7 +162,7 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 - Whoever controls the host, the volume or the secret key controls the application. The live database is not encrypted by the application: a key for it would have to sit on the same host.
 - API tokens do not ask for a second factor, and one-time codes are not phishing resistant.
 - A cloned MAC rewrites the recorded IP on the next DHCP sync; MAC addresses do not authenticate anything.
-- With a model enabled, the typed question leaves the application; a cloud provider needs explicit opt-in. An enabled `notify_attention` channel sends the attention counts and links to your installation to ntfy or an SMTP server; both are off by default.
+- With a model enabled, the typed question leaves the application; with the agent, so do earlier turns of the conversation and the device, rack and network records its tools return. A cloud provider needs explicit opt-in. An enabled `notify_attention` channel sends the attention counts and links to your installation to ntfy or an SMTP server; both are off by default.
 - Removing a device also removes its timeline. The audit log keeps that the device, its addresses, ports, cables and services were removed, by whom and when, but not their values.
 - Any account with `add_apitoken` can create tokens that carry its own permissions and skip the second factor. Creating one asks for the current password, which is throttled like other confirmations; the token is shown once.
 - The pages allow the camera for this origin (`Permissions-Policy: camera=(self)`), so that a phone can scan codes. The browser still asks the user; frames from other origins cannot use it, because framing is refused.

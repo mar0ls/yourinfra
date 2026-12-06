@@ -649,6 +649,27 @@ An administrator can connect a model with \texttt{YOURINFRA\_AI} (\texttt{ollama
 is not. A cloud model also needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. With a local
 Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state and history of one device.
 
+\subsection{Agent}
+
+With \texttt{YOURINFRA\_AGENT=1} the assistant becomes a chat that works through tools. Ask a question, or paste
+what you have, such as \texttt{dmidecode -t system} output, \texttt{show version}, a label or an invoice line, and
+ask it to add or fill in a device. The model searches devices, reads one device without its notes, finds free
+units in a rack and unrecorded addresses in a network, and takes the next asset ID for a prefix. It cannot
+write: each change comes back as a card.
+
+\begin{itemize}
+  \item \ui{Save} on a card writes it, as your account. Nothing else does. A card expires after 15 minutes and is
+  refused if the device changed in the meantime.
+  \item A card fills only empty fields of an existing device, like the CSV import. An IP that another device holds
+  needs \ui{Record the IP anyway}.
+  \item Serial numbers, Service Tags, IP and MAC addresses and the asset ID of a new device must appear in your text
+  or in a tool result. Addresses from your text that no card uses are listed under the answer.
+  \item The model sees only the tools your permissions allow. One question takes at most 10 steps and 90 seconds.
+\end{itemize}
+
+Your text, the last few turns of the conversation and the records the tools return are sent to the model. Keep it
+local (Ollama or vLLM) unless sending inventory records to a cloud provider is acceptable.
+
 \section{API}
 
 \ui{API tokens}, at the foot of the sidebar, lists your tokens and revokes them. With the permission
