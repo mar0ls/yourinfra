@@ -5,7 +5,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -213,6 +215,18 @@ class Labels(TestCase):
 
 
 class Restore(TestCase):
+    def test_restores_in_the_same_second_keep_every_previous_database(self):
+        from infra.management.commands.restore_db import Command
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / 'yourinfra.sqlite3'
+            moment = datetime(2026, 12, 6, 12, 0, 0, tzinfo=dt_timezone.utc)
+            with patch('infra.management.commands.restore_db.timezone.now', return_value=moment):
+                first = Command.free_name(database)
+                first.touch()
+                second = Command.free_name(database)
+            self.assertEqual(first.name, 'yourinfra.sqlite3.before-restore-20261206-120000')
+            self.assertEqual(second.name, 'yourinfra.sqlite3.before-restore-20261206-120000-2')
+
     def test_a_backup_is_checked_before_anything_is_replaced(self):
         from infra.management.commands.restore_db import Command
         with tempfile.TemporaryDirectory() as folder:
@@ -287,3 +301,4 @@ class Restore(TestCase):
                 from_stdin = manage('restore_db', '-', '--plain', '--replace', stdin=stream)
             self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
             self.assertEqual(assets(), ['KEPT-1'])
+            self.assertEqual(len(list(folder.glob('yourinfra.sqlite3.before-restore-*'))), 2)

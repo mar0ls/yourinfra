@@ -39,8 +39,7 @@ class Command(BaseCommand):
             candidate = Path(scratch) / 'restore.sqlite3'
             self.unpack(options['source'], candidate, passphrase)
             self.verify(candidate)
-            stamp = timezone.now().strftime('%Y%m%d-%H%M%S')
-            previous = database.with_name(f'{database.name}.before-restore-{stamp}')
+            previous = self.free_name(database)
             connection.ensure_connection()
             try:
                 Backup.copy(connection.connection, previous)
@@ -56,6 +55,16 @@ class Command(BaseCommand):
                 raise CommandError(f'Cannot replace the database: {exc}') from exc
         self.stdout.write(f'Restored. The previous database is in {previous}. '
                           'Restart the application so that it migrates the restored data if needed.')
+
+    @staticmethod
+    def free_name(database):
+        # Two restores within one second would otherwise ask for the same name, and the copy refuses to overwrite.
+        stem = f'{database.name}.before-restore-{timezone.now().strftime("%Y%m%d-%H%M%S")}'
+        previous, number = database.with_name(stem), 1
+        while previous.exists():
+            number += 1
+            previous = database.with_name(f'{stem}-{number}')
+        return previous
 
     @staticmethod
     def unpack(source, candidate, passphrase):
