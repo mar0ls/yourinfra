@@ -42,7 +42,8 @@ flowchart LR
   monitor -- states and samples --> cli
   pve -- guests and MACs --> cli
   device -- lease hostname, LLDP name --> cli
-  app -- typed question; with the agent, also tool results --> model
+  app -- typed question; with the agent, also tool results and photos --> model
+  app -- MAC prefixes, when ticked --> oui[MAC vendor service, optional]
 ```
 
 Actors: an anonymous host on the network, an operator with limited permissions, an account manager, an auditor, an administrator, a token holder, a hostile LAN device, a compromised upstream service, and someone with access to the host or its volume.
@@ -153,6 +154,7 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 | T28 | Tampering | Low | The documented restore could replace the database with an empty file after a failed decryption, because `decrypt_backup - - > file` creates the file first. | Probe: wrong passphrase left a 0-byte `backup.sqlite3`; the next documented step copies it over the database | A restore command that checks before it replaces | Fixed: `restore_db` decrypts, checks integrity and the schema, keeps the current database, then replaces it; on any error nothing changes. |
 | T29 | Disclosure, Repudiation | Low | Features added after 0.0.1 widen what a session can do: download the whole inventory, create API tokens, and remove a device with its history. | Design review | Gate each on permissions, ask for the password where a credential is created, log exports | Mitigated: CSV export needs `view_device` and JSON every view permission it contains; exports are logged with account and address. Tokens need `add_apitoken` and the current password, and are limited to the own account. Removal needs `delete_device` plus the delete permission of every part that goes, is refused on stale data, and is audited. |
 | T30 | Tampering, Disclosure | Low | With the agent, pasted text can carry instructions that steer the model (prompt injection), and the tools return device records (not notes) to the model. | Design review | Keep the model unable to write; check its values; keep the model local | Mitigated: the model only reads and proposes; identifiers it proposes must appear in the person's text or a tool result; every change is a card the person saves. A steered model can still propose wrong names or vendors on a card, or leave things out of its answer. Cloud models need `YOURINFRA_ALLOW_CLOUD=1`. |
+| T31 | Disclosure | Low | The MAC vendor lookup sends data to a third party (`api.macvendors.com`), and a photo can show more than the label, such as a screen or a room. | Design review | Keep both opt-in and send the least needed | Mitigated: the lookup needs `YOURINFRA_MAC_LOOKUP=1` and a tick for each question, sends only the first three bytes of MAC addresses from the person's text, skips locally administered ones, makes at most ten requests per question without proxies or redirects, and caches answers. Photos go only to the configured model (`YOURINFRA_VISION_MODEL`), are checked for type and size, and are not stored. |
 
 ## Accepted by design
 

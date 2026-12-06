@@ -24,6 +24,8 @@ services:
       # YOURINFRA_AI_URL: http://host.docker.internal:11434
       # Chat that proposes devices, addresses and ports from pasted text (README, "Agent"):
       # YOURINFRA_AGENT: "1"
+      # YOURINFRA_VISION_MODEL: qwen3.5:4b
+      # YOURINFRA_MAC_LOOKUP: "1"
       # Attention digest (see README, "Alerts"):
       # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
       # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com

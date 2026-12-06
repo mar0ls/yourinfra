@@ -667,7 +667,15 @@ write: each change comes back as a card.
   \item Serial numbers, Service Tags, IP and MAC addresses and the asset ID of a new device must appear in your text
   or in a tool result. Addresses from your text that no card uses are listed under the answer.
   \item The model sees only the tools your permissions allow. One question takes at most 10 steps and 90 seconds.
+  \item \ui{Edit before saving} opens the device form with the card's values, to correct what the model got wrong.
+  \item A pasted list, such as \texttt{arp -a} output, gives a card per device or one card for all. Devices whose
+  MAC or IP is already recorded are left out and named.
 \end{itemize}
+
+With \texttt{YOURINFRA\_VISION\_MODEL} set, the composer also takes a photo of a label or a rating plate; on a
+phone it opens the camera. The model's transcription is shown with the answer. With
+\texttt{YOURINFRA\_MAC\_LOOKUP=1}, ticking \ui{Look up vendors of the MAC addresses online} sends the first half of
+each MAC address in your text to \texttt{api.macvendors.com} for that question only; random addresses are not sent.
 
 Your text, the last few turns of the conversation and the records the tools return are sent to the model. Keep it
 local (Ollama or vLLM) unless sending inventory records to a cloud provider is acceptable.

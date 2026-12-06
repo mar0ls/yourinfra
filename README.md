@@ -384,12 +384,18 @@ iDRAC at 192.0.2.15, MAC 4c:d9:8f:00:11:22
 The model can search devices, read one device (without its notes), list racks and the units where a device fits, list networks and their unrecorded addresses, and get the next asset ID for a prefix such as `SRV`. It cannot write. A new device, fields to fill in, an address, ports or a move come back as a card that you save or ignore:
 
 - A card is checked like a row of the CSV import: it fills only empty fields of an existing device, and an IP held by another device needs a confirmation on the card.
+- "Edit before saving" opens the device form with the card's values filled in, to correct an asset ID, a name or a field the model got wrong; the form saves as usual.
+- Several devices at once, such as `arp -a` output or rows copied from a spreadsheet, come back as cards or as one card for the whole list. Devices whose MAC or IP is already recorded are left out and named on the card.
 - A card belongs to your account and expires after 15 minutes. Saving is refused if the device changed in the meantime. Saved changes appear on the device timeline and in the audit log.
-- Serial numbers, Service Tags, IP and MAC addresses, and the asset ID of a new device are accepted only if they appear in your text or in a tool result. IP and MAC addresses from your text that no card uses are listed under the answer, and so are proposals the application refused.
+- Serial numbers, Service Tags, IP and MAC addresses, the address in a management URL, and the asset ID of a new device are accepted only if they appear in your text or in a tool result, as a whole word. A new asset ID may also continue a series that `next_asset_id` returned. A height other than 1U must be in your text, and a device is placed in a rack only if your text names that rack. IP and MAC addresses from your text that no card uses are listed under the answer, and so are proposals the application refused.
 - The model is offered only the tools your permissions allow.
 - One question takes at most 10 steps and 90 seconds. A reverse proxy needs a read timeout above that.
 
-Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; OpenAI needs `YOURINFRA_ALLOW_CLOUD=1`. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 50 seconds for an example like the one above; a larger model takes fewer wrong turns.
+Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; OpenAI needs `YOURINFRA_ALLOW_CLOUD=1`. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
+
+**Photos.** With `YOURINFRA_VISION_MODEL` set to a model that reads images (`qwen3.5:4b` does), the composer takes a photo of a rating plate, a label or a screen; on a phone it opens the camera. The browser shrinks the photo to at most 1600 pixels, the model transcribes its text, and the transcription goes to the agent like pasted text. It is shown with the answer, so that you can compare it with the card. JPEG, PNG and WebP up to 900 KiB are accepted.
+
+**MAC vendors.** With `YOURINFRA_MAC_LOOKUP=1` the composer offers "Look up vendors of the MAC addresses online". When you tick it, for that question only, the application sends the first half of each MAC address in your text (at most ten) to `api.macvendors.com` before the model starts, and gives the vendors to the model. Locally administered addresses, such as the random ones phones use, are not sent. Answers are cached for 30 days. The model itself never reaches the internet.
 
 With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables read-only diagnostics of one device, for example "What happened on LAB-01 over the last hour?".
 
@@ -420,6 +426,8 @@ With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables rea
 | `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
 | `YOURINFRA_PUBLIC_URL` | Base address used in digest links and in the QR codes of labels and field cards |
 | `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant |
+| `YOURINFRA_VISION_MODEL` | Model that reads photos for the agent, on the same provider |
+| `YOURINFRA_MAC_LOOKUP` | `1` offers an online lookup of MAC vendors, per question |
 
 ## Accounts and sign-in
 
