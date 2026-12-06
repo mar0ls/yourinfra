@@ -302,3 +302,9 @@ class Restore(TestCase):
             self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
             self.assertEqual(assets(), ['KEPT-1'])
             self.assertEqual(len(list(folder.glob('yourinfra.sqlite3.before-restore-*'))), 2)
+
+
+class ImportNumbers(TestCase):
+    def test_a_fractional_height_is_a_row_error_not_a_crash(self):
+        with self.assertRaisesMessage(ValueError, 'Row 2: height_u "2.5"'):
+            parse_csv(io.BytesIO(b'asset_id,name,height_u\nA-1,Box,2.5\n'))

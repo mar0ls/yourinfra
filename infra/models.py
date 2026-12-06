@@ -66,6 +66,9 @@ class Device(models.Model):
             setattr(self, field, value.strip())
             if value and not value.strip():  # an empty value has already been refused by the field
                 raise ValidationError({field: 'This field cannot be blank.'})
+        # full_clean() runs clean() even after clean_fields() refused a value such as "2.5".
+        if not all(isinstance(value, int) or value is None for value in (self.height_u, self.start_u)):
+            return
         if self.height_u is None or self.height_u < 1:
             raise ValidationError({'height_u': 'Height must be at least 1U.'})
         if not self.rack_id:
