@@ -1,0 +1,28 @@
+<section class="panel agent-reply" aria-labelledby="agent-reply-title">
+  <h2 id="agent-reply-title">Assistant</h2>
+  {% if agent_result.summary %}<p class="agent-summary">{{ agent_result.summary|linebreaksbr }}</p>{% endif %}
+  {% if agent_result.failed %}<p class="alert alert-warning" role="status">No change was prepared: {{ agent_result.failed|join:" " }}</p>{% endif %}
+  {% if agent_result.unused %}<p class="alert alert-warning" role="status">Not used from your text: {{ agent_result.unused|join:", " }}. Ask again or add them on the device page.</p>{% endif %}
+  {% if agent_result.stopped %}<p class="alert alert-warning" role="status">{{ agent_result.stopped }}</p>{% endif %}
+  {% if agent_result.steps %}<details class="agent-steps"><summary>What it looked at ({{ agent_result.steps|length }} step{{ agent_result.steps|length|pluralize }})</summary>
+    <ol>{% for step in agent_result.steps %}<li><code>{{ step.tool }}</code> <span class="muted">{{ step.args }}</span><br>{{ step.result }}</li>{% endfor %}</ol>
+  </details>{% endif %}
+  {% for proposal in agent_result.proposals %}
+  <article class="proposal-card" aria-label="{{ proposal.title }}">
+    <h3>{{ proposal.title }}</h3>
+    <dl>{% for label, value in proposal.lines %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+    {% if proposal.kept %}<p class="muted">Stored with a different value and left as it is: {{ proposal.kept|join:", " }}.</p>{% endif %}
+    {% if proposal.kind == 'move' %}
+    <form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ proposal.approval }}"><button class="button primary">Save move</button></form>
+    {% else %}
+    <form method="post" action="{% url 'apply_proposal' %}">{% csrf_token %}<input type="hidden" name="token" value="{{ proposal.token }}">
+      {% if proposal.shared_with %}<p class="alert alert-warning">This IP is also recorded on {{ proposal.shared_with|join:", " }}.</p>
+      <label class="proposal-confirm"><input type="checkbox" name="allow_duplicate" value="1" required> Record the IP anyway</label>{% endif %}
+      <button class="button primary">Save</button>
+    </form>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% if agent_result.proposals %}<p class="muted">Nothing is saved until you press Save. A card expires after 15 minutes.</p>
+  {% else %}<p class="muted">No change was proposed in this answer.</p>{% endif %}
+</section>

@@ -57,6 +57,7 @@ urlpatterns = [
     path('racks/<int:pk>/delete/', removal_views.rack_delete, name='rack_delete'),
     path('assistant/', views.assistant, name='assistant'),
     path('assistant/apply/', views.apply_move, name='apply_move'),
+    path('assistant/proposal/', views.apply_proposal, name='apply_proposal'),
     path('import/', views.import_csv, name='import_csv'),
     path('import/template.csv', views.import_template, name='import_template'),
     path('export/', export_views.export, name='export'),

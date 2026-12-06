@@ -1,5 +1,5 @@
 <div class="page-head"><div><h1>Infrastructure assistant</h1>
-<p class="subtitle">Find equipment, check service availability or prepare an inventory change.</p></div></div>
+<p class="subtitle">{% if agent_available %}Ask about the inventory, or paste a label, command output or an invoice line to add or fill in devices.{% else %}Find equipment, check service availability or prepare an inventory change.{% endif %}</p></div></div>
 <div class="assistant-layout">
   <div class="assistant-main">
     {% if thread %}
@@ -12,13 +12,14 @@
       </ol>
     </section>
     {% endif %}
+    {% if agent_result %}{% include 'infra/_agent_reply.html' %}{% endif %}
     {% if diagnostic_device %}{% include 'infra/diagnostic.html' %}{% endif %}
     <section class="panel assistant-composer">
       <form method="post" id="assistant-form">{% csrf_token %}
         {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
         <label for="question">Question or command</label>
-        <textarea id="question" name="question" rows="3" required maxlength="500" placeholder="e.g. search ABC1234" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
-        <p id="question-help" class="muted">Do not enter passwords, keys or tokens.</p>
+        <textarea id="question" name="question" rows="{% if agent_available %}5{% else %}3{% endif %}" required maxlength="{{ question_limit }}" placeholder="{% if agent_available %}e.g. Add a server: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15, rack A U7{% else %}e.g. search ABC1234{% endif %}" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
+        <p id="question-help" class="muted">Do not enter passwords, keys or tokens.{% if agent_available %} Your text and the records the assistant looks up are sent to the configured model. Changes are saved only when you approve them.{% endif %}</p>
         {% if diagnostic_available %}
         <div class="assistant-mode">
           <label><input type="checkbox" name="mode" value="diagnostic" aria-describedby="diagnostic-help"{% if diagnostic_selected %} checked{% endif %}> Local diagnostics</label>
@@ -47,6 +48,7 @@
     {% if diagnostic_available %}
     <p class="muted">With diagnostics enabled, try: “What happened on LAB-01 over the last hour?”. Replace LAB-01 with your own asset ID.</p>
     {% endif %}
+    {% if agent_available and perms.infra.add_device %}<p class="muted">Paste the output of <code>dmidecode -t system</code>, <code>show version</code> or a label and ask “add this device”. You get a card to check and save.</p>{% endif %}
     {% if perms.infra.change_device and perms.infra.view_rack %}<p class="muted">The command <code>move LAB-01 #1 U7</code> shows a proposal for you to approve.</p>{% endif %}
     {% if perms.infra.view_service %}<a href="{% url 'availability' %}">Open the availability panel</a>{% endif %}
   </aside>

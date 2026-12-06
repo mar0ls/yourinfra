@@ -357,6 +357,18 @@ input[type=file] { margin-bottom: var(--space-3); }
 .assistant-thread-list li { padding-block: var(--space-2); border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .assistant-thread-list time, .assistant-thread-list span { display: block; color: var(--muted); font-size: .8125rem; }
 .assistant-thread-list strong { display: block; }
+.agent-summary { white-space: normal; overflow-wrap: anywhere; }
+.agent-steps { margin: 0 0 var(--space-3); font-size: .875rem; }
+.agent-steps summary { cursor: pointer; min-height: 24px; color: var(--muted); }
+.agent-steps ol { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); }
+.agent-steps li { padding-block: var(--space-1); overflow-wrap: anywhere; }
+.proposal-card { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-3); background: var(--raised); }
+.proposal-card h3 { margin: 0 0 var(--space-2); font-size: 1rem; }
+.proposal-card dl { display: grid; gap: var(--space-1); margin: 0 0 var(--space-3); }
+.proposal-card dl div { display: grid; grid-template-columns: minmax(7rem, 35%) minmax(0, 1fr); gap: var(--space-3); }
+.proposal-card dt { color: var(--muted); }
+.proposal-card dd { margin: 0; overflow-wrap: anywhere; }
+.proposal-confirm { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; width: fit-content; cursor: pointer; }
 .diagnostic-followup { border-top: 1px solid var(--border); padding-top: var(--space-4); margin-top: var(--space-2); }
 .diagnostic-followup div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .diagnostic-followup input:not([type=hidden]) { flex: 1 1 14rem; width: auto; }

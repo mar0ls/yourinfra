@@ -25,12 +25,14 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from qrcode.image.svg import SvgPathImage
 
 from . import attention
-from .assistant import diagnostic_action, diagnostic_config, direct_action, model_action, validated
+from . import agent
+from .assistant import agent_config, diagnostic_action, diagnostic_config, direct_action, model_action, validated
+from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
 from .ipam import free_addresses, occupants_by_network
 from .inventory_views import rack_usage, worst_state
-from .models import Address, Change, Device, MonitorSync, NetworkLink, Observation, Rack, Service, Subnet, Vlan
+from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
 from .rules import STATE_PRIORITY
 
 SERVICE_LIMIT = 100
@@ -43,6 +45,8 @@ DIAGNOSTIC_FOLLOWUP_SALT = 'infra.diagnostic-followup.v1'
 DIAGNOSTIC_FOLLOWUP_MAX_AGE = 15 * 60
 ASSISTANT_THREAD_SESSION_KEY = 'assistant_thread'
 ASSISTANT_THREAD_MAX_TURNS = 20
+QUESTION_LIMIT = 500
+AGENT_QUESTION_LIMIT = 4000  # room for pasted command output
 
 
 def inventory(query):
@@ -372,6 +376,12 @@ def rack_labels(request, pk):
 
 
 def assistant_turn_summary(context):
+    if context.get('agent_result'):
+        result = context['agent_result']
+        proposed = len(result['proposals'])
+        summary = ' '.join(filter(None, (result['summary'], result['stopped'],
+                                         f'Proposed changes: {proposed}.' if proposed else '')))
+        return summary[:1000] or 'No answer.'
     if context.get('error'):
         return f'Error: {context["error"]}'[:200]
     if context.get('diagnostic_device'):
@@ -393,9 +403,11 @@ def assistant_turn_summary(context):
 @require_http_methods(['GET', 'HEAD', 'POST'])
 def assistant(request):
     config = diagnostic_config()
+    agent_model = agent_config()
+    limit = AGENT_QUESTION_LIMIT if agent_model else QUESTION_LIMIT
     in_panel = request.GET.get('panel') == '1' or request.POST.get('panel') == '1'
     context = {'diagnostic_available': bool(config) and request.user.has_perm('infra.view_service'),
-               'in_panel': in_panel}
+               'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit}
     status = 200
     if request.method == 'POST' and request.POST.get('clear_history') == '1':
         request.session[ASSISTANT_THREAD_SESSION_KEY] = []
@@ -405,10 +417,13 @@ def assistant(request):
         followup = None if example else request.POST.get('followup')
         diagnostic = not example and (followup is not None or request.POST.get('mode') == 'diagnostic')
         context['diagnostic_selected'] = diagnostic
-        context['question'] = question[:500]
-        if not 1 <= len(question) <= 500:
-            context['error'] = 'The question must be 1 to 500 characters long.'
+        context['question'] = question[:limit]
+        if not 1 <= len(question) <= limit:
+            context['error'] = f'The question must be 1 to {limit} characters long.'
             status = 400
+        elif agent_model and not diagnostic and not direct_action(question):
+            result = agent.run(agent_model, request.user, question, request.session.get(ASSISTANT_THREAD_SESSION_KEY, []))
+            context.update(agent_result=result, question='')
         elif diagnostic:
             if not request.user.has_perm('infra.view_service'):
                 raise PermissionDenied
@@ -446,7 +461,7 @@ def assistant(request):
                     if results and request.user.has_perm('infra.view_service'):
                         context.update(services_context(results), show_lookup_services=True)
                 elif action['action'] == 'move':
-                    context.update(move_draft(request, action))
+                    context.update(move_draft(request.user, action))
                 else:
                     context['error'] = 'Unknown command. Try search SRV-01, status or move SRV-01 #1 U7.'
             except (ValidationError, ValueError, OSError) as exc:
@@ -461,7 +476,7 @@ def assistant(request):
             now = timezone.now()
             thread.append({'question': asked, 'timestamp': now.isoformat(),
                            'display_time': timezone.localtime(now).strftime('%Y-%m-%d %H:%M'),
-                           'summary': summary})
+                           'summary': summary, 'agent': 'agent_result' in context})
             request.session[ASSISTANT_THREAD_SESSION_KEY] = thread[-ASSISTANT_THREAD_MAX_TURNS:]
     context['thread'] = request.session.get(ASSISTANT_THREAD_SESSION_KEY, [])
     return render(request, 'infra/_assistant_body.html' if in_panel else 'infra/assistant.html', context, status=status)
@@ -507,8 +522,8 @@ def diagnostic_context(config, question, *, device=None):
             'history_hours': hours, 'history_since': since, 'history_until': until}
 
 
-def move_draft(request, action):
-    if not request.user.has_perms(('infra.change_device', 'infra.view_rack')):
+def move_draft(user, action):
+    if not user.has_perms(('infra.change_device', 'infra.view_rack')):
         raise PermissionDenied
     candidates = list(Device.objects.select_related('rack').filter(asset_id__iexact=action['query'])[:2])
     ident = action['rack']
@@ -522,9 +537,61 @@ def move_draft(request, action):
         raise ValidationError('The device is already in that position.')
     device.rack, device.start_u = racks[0], action['unit']
     device.full_clean()
-    payload = {'user': request.user.pk, 'device': device.pk, 'rack': device.rack_id,
+    payload = {'user': user.pk, 'device': device.pk, 'rack': device.rack_id,
                'unit': device.start_u, 'revision': device.revision}
     return {'approval': signing.dumps(payload, salt='infra.move'), 'before': before, 'after': device.position}
+
+
+@login_required
+@permission_required('infra.view_device', raise_exception=True)
+@require_POST
+def apply_proposal(request):
+    try:
+        data = agent.load_proposal(request.user, request.POST.get('token', ''))
+        if data['kind'] == 'device':
+            device = save_device_proposal(request, data)
+            messages.success(request, f'{device.asset_id} saved.')
+        elif data['kind'] == 'ports':
+            device = save_port_proposal(request, data)
+            messages.success(request, f'{len(data["names"])} port(s) added to {device.asset_id}.')
+        else:
+            raise signing.BadSignature
+    except signing.BadSignature:
+        return render(request, 'infra/assistant.html', {'error': 'The proposal has expired or is invalid. Ask again.'}, status=400)
+    except (ValidationError, ValueError, IntegrityError, OperationalError, Device.DoesNotExist) as exc:
+        error = ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc) if isinstance(exc, ValueError) \
+            else 'The inventory changed while saving. Ask again for a new proposal.'
+        return render(request, 'infra/assistant.html', {'error': f'Nothing was saved. {error}'}, status=409)
+    return redirect('device', pk=device.pk)
+
+
+def save_device_proposal(request, data):
+    if not request.user.has_perms(agent.TOOLS['propose_device'][0]):
+        raise PermissionDenied
+    plan = data['plan']
+    require_import_update_permission(request, plan)
+    if plan[0]['shared_with'] and not request.POST.get('allow_duplicate'):
+        raise ValidationError('The IP address is already recorded elsewhere. Confirm it on the card to save anyway.')
+    apply_csv([data['row']], plan, actor=request.user, source='Assistant')
+    if plan[0]['action'] == 'update':
+        return Device.objects.get(pk=plan[0]['pk'])
+    device = Device.objects.get(asset_id__iexact=plan[0]['asset_id'])
+    note_change([device.pk], request.user, 'Added from the assistant')
+    return device
+
+
+def save_port_proposal(request, data):
+    if not request.user.has_perms(agent.TOOLS['propose_ports'][0]):
+        raise PermissionDenied
+    with transaction.atomic():
+        device = Device.objects.select_for_update().get(pk=data['device'])
+        taken = {name.casefold() for name in device.network_ports.values_list('name', flat=True)}
+        if any(name.casefold() in taken for name in data['names']):
+            raise ValidationError('A port with one of these names was added in the meantime.')
+        for name in data['names']:
+            NetworkPort(device=device, name=name).save()
+        note_change([device.pk], request.user, f'{len(data["names"])} network port(s) added from the assistant')
+    return device
 
 
 @login_required

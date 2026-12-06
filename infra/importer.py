@@ -231,7 +231,7 @@ def model_fields(fields):
 
 
 @transaction.atomic
-def apply_csv(rows, expected, *, actor=None):
+def apply_csv(rows, expected, *, actor=None, source='CSV import'):
     try:
         current = plan_csv(rows, lock=True)
     except ValueError as exc:
@@ -256,7 +256,7 @@ def apply_csv(rows, expected, *, actor=None):
                     for key, value in model_fields(item['fields']).items():
                         setattr(device, key, value)
                     device.save()
-                    Change.objects.create(device=device, actor=actor, before=f'CSV import — {before}', after=after)
+                    Change.objects.create(device=device, actor=actor, before=f'{source} — {before}', after=after)
             if item['ip'] or item['mac']:
                 Address.objects.create(device=device, ip=item['ip'] or None, mac=item['mac'], role=item['role'])
         except ValidationError as exc:

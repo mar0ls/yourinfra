@@ -66,14 +66,20 @@ def model_config():
 
 
 def model_content(config, system, question):
+    return model_reply(config, system, [{'role': 'user', 'content': question}])
+
+
+def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context=None):
     provider, model, url, token = config
-    payload = {'model': model, 'stream': False, 'messages': [
-        {'role': 'system', 'content': system}, {'role': 'user', 'content': question}]}
+    payload = {'model': model, 'stream': False, 'messages': [{'role': 'system', 'content': system}, *messages]}
     if provider == 'ollama':
-        payload.update(format='json', think=False, options={'num_predict': 256, 'temperature': 0})
+        options = {'num_predict': max_tokens, 'temperature': 0}
+        if context:
+            options['num_ctx'] = context
+        payload.update(format='json', think=False, options=options)
     else:
-        payload.update(response_format={'type': 'json_object'}, max_completion_tokens=256)
-    result = request_json(url, token=token, data=payload, timeout=20, max_bytes=128_000)
+        payload.update(response_format={'type': 'json_object'}, max_completion_tokens=max_tokens)
+    result = request_json(url, token=token, data=payload, timeout=timeout, max_bytes=128_000)
     try:
         if provider == 'ollama':
             content = result['message']['content']
@@ -141,3 +147,13 @@ def diagnostic_action(config, question, stage):
         if type(hours) is int and 1 <= hours <= 168:
             return hours
     raise ValueError('Invalid diagnostic action')
+
+
+def agent_config():
+    """The model for the agent, which reads the inventory. A cloud provider still needs YOURINFRA_ALLOW_CLOUD."""
+    if os.getenv('YOURINFRA_AGENT') != '1':
+        return None
+    try:
+        return model_config()
+    except ValueError:
+        return None

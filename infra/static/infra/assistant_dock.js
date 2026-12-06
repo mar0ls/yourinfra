@@ -23,7 +23,13 @@
         if (!response.ok && response.status !== 400 && response.status !== 409) throw new Error(failure);
         return response.text();
       })
-      .then(function (html) { content.innerHTML = html; loaded = true; })
+      .then(function (html) {
+        content.innerHTML = html;
+        loaded = true;
+        // Show the new answer from its start, not wherever the previous one was scrolled to.
+        var answer = content.querySelector('.agent-reply, [role=alert]');
+        if (answer) answer.scrollIntoView({block: 'start'});
+      })
       .catch(function (error) { loaded = false; showError(error instanceof TypeError ? failure : error.message); })
       .finally(function () { content.removeAttribute('aria-busy'); });
   }
