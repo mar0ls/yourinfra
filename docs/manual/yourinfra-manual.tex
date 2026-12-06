@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.0.2}
+\newcommand{\appversion}{0.1.0}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{5 December 2026}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.0.2
+  mar0ls/yourinfra:0.1.0
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.0.2
+    image: mar0ls/yourinfra:0.1.0
     restart: unless-stopped
     ports:
       - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"
@@ -650,6 +650,8 @@ is not. A cloud model also needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{
 Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state and history of one device.
 
 \subsection{Agent}
+
+\shot[0.86\linewidth]{agent}{A device proposed from pasted \texttt{dmidecode} output, waiting for \ui{Save}.}
 
 With \texttt{YOURINFRA\_AGENT=1} the assistant becomes a chat that works through tools. Ask a question, or paste
 what you have, such as \texttt{dmidecode -t system} output, \texttt{show version}, a label or an invoice line, and
