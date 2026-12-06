@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.1.0}
+\newcommand{\appversion}{0.1.1}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{5 December 2026}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.1.0
+  mar0ls/yourinfra:0.1.1
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.1.0
+    image: mar0ls/yourinfra:0.1.1
     restart: unless-stopped
     ports:
       - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"

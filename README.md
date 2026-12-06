@@ -68,7 +68,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.1.0
+  mar0ls/yourinfra:0.1.1
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -77,7 +77,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.1.0
+    image: mar0ls/yourinfra:0.1.1
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.

@@ -1,7 +1,7 @@
 # Runs the published image. Put YOURINFRA_SECRET_KEY (at least 32 characters) in a .env file next to this one.
 services:
   app:
-    image: mar0ls/yourinfra:0.1.0
+    image: mar0ls/yourinfra:0.1.1
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
