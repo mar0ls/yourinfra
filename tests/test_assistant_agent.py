@@ -206,6 +206,12 @@ class AssistantAgent(TestCase):
         self.assertContains(response, 'repeated the same step')
         self.assertEqual(wire.call_count, 3)
 
+    def test_tool_calls_are_limited(self, wire):
+        wire.side_effect = [step('search_devices', query=f'q{number}') for number in range(12)]
+        response = self.ask('find everything')
+        self.assertContains(response, 'step limit')
+        self.assertEqual(len(response.context['agent_result']['steps']), agent.MAX_STEPS)
+
     def test_one_malformed_reply_is_retried(self, wire):
         wire.side_effect = [{'message': {'content': 'not json'}, 'done_reason': 'stop'}, finish('Hello.')]
         self.assertContains(self.ask('hi'), 'Hello.')

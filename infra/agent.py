@@ -29,7 +29,8 @@ PROMPT_VERSION = 'agent-v1'
 PROMPT = (Path(__file__).parent / 'prompts' / f'{PROMPT_VERSION}.txt').read_text(encoding='utf-8')
 PROPOSAL_SALT = 'infra.agent-proposal.v1'
 PROPOSAL_MAX_AGE = 15 * 60
-MAX_STEPS = 10
+MAX_STEPS = 10  # tool calls; reminders and one malformed reply come on top
+EXTRA_REPLIES = 4
 TIME_LIMIT = 90  # seconds for one turn, all model calls included
 OBSERVATION_LIMIT = 4000
 HISTORY_TURNS = 4
@@ -370,7 +371,7 @@ def run(config, user, question, thread=()):
     deadline = time.monotonic() + TIME_LIMIT
     repeats, malformed, nudged = Counter(), 0, set()
     failed = {}  # propose_* tools whose last call was refused
-    for _ in range(MAX_STEPS):
+    for _ in range(MAX_STEPS + EXTRA_REPLIES):
         remaining = deadline - time.monotonic()
         if remaining < 5:
             result['stopped'] = 'The time limit for one question was reached.'
@@ -414,6 +415,9 @@ def run(config, user, question, thread=()):
                 messages.append({'role': 'user', 'content': reminder})
                 continue
             result['summary'] = str(args.get('summary', '')).strip()[:2000]
+            break
+        if len(result['steps']) >= MAX_STEPS:
+            result['stopped'] = 'The step limit for one question was reached.'
             break
         signature = name + json.dumps(args, sort_keys=True, default=str)
         repeats[signature] += 1
