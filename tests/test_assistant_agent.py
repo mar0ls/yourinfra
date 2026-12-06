@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
 from infra import agent
@@ -52,7 +53,7 @@ class AssistantAgent(TestCase):
                  management_url='https://192.0.2.15', ip='192.0.2.15', mac='AA-BB-CC-00-11-22', role='idrac'),
             finish('I prepared SRV-02 in rack A at U3.'),
         ]
-        response = self.ask('Add this: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15 aa-bb-cc-00-11-22')
+        response = self.ask('Add this 2U box to rack A: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15 aa-bb-cc-00-11-22')
         self.assertContains(response, 'New device SRV-02 (Backup server)')
         self.assertContains(response, 'PowerEdge R740')
         self.assertContains(response, 'I prepared SRV-02')
@@ -68,6 +69,130 @@ class AssistantAgent(TestCase):
         self.assertTrue(Change.objects.filter(device=device, after='Added from the assistant').exists())
         self.assertEqual(self.save(response).status_code, 409)  # the same card cannot add it twice
         self.assertEqual(Device.objects.filter(asset_id='SRV-02').count(), 1)
+
+    def test_a_card_opens_the_device_form_filled_in(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SRV-07', name='Backup server', vendor='Dell',
+                                 rack='#%d' % self.rack.pk, start_u=5, ip='192.0.2.15', mac='aa:bb:cc:00:11:22'),
+                            finish()]
+        response = self.ask('add SRV-07 Backup server, Dell, rack A U5, 192.0.2.15 aa:bb:cc:00:11:22')
+        edit_id = response.context['agent_result']['proposals'][0]['edit_id']
+        self.assertContains(response, f'/devices/add/?proposal={edit_id}')
+        form = self.client.get('/devices/add/', {'proposal': edit_id})
+        self.assertContains(form, 'Filled in from the assistant')
+        self.assertContains(form, 'value="SRV-07"')
+        self.assertContains(form, 'value="Backup server"')
+        self.assertContains(form, 'value="192.0.2.15"')
+        self.assertContains(form, 'value="aa:bb:cc:00:11:22"')
+        self.assertFalse(Device.objects.filter(asset_id='SRV-07').exists())
+        self.assertNotContains(self.client.get('/devices/add/', {'proposal': 'unknown'}), 'Filled in from the assistant')
+
+    def test_an_edit_link_only_fills_empty_fields_of_its_own_device(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SRV-01', serial='CZ123'), finish()]
+        response = self.ask('SRV-01 has serial CZ123')
+        edit_id = response.context['agent_result']['proposals'][0]['edit_id']
+        device = Device.objects.get(asset_id='SRV-01')
+        self.assertContains(response, f'/devices/{device.pk}/edit/?proposal={edit_id}')
+        form = self.client.get(f'/devices/{device.pk}/edit/', {'proposal': edit_id})
+        self.assertContains(form, 'value="CZ123"')
+        self.assertContains(form, 'value="Old server"')
+        other = Device.objects.create(asset_id='SRV-08', name='Other')
+        self.assertNotContains(self.client.get(f'/devices/{other.pk}/edit/', {'proposal': edit_id}), 'CZ123')
+
+    def test_another_session_cannot_open_the_edit_link(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SRV-07', name='Backup server'), finish()]
+        edit_id = self.ask('add SRV-07 Backup server').context['agent_result']['proposals'][0]['edit_id']
+        self.client.logout()
+        self.client.force_login(self.user)
+        self.assertNotContains(self.client.get('/devices/add/', {'proposal': edit_id}), 'Backup server')
+
+    ARP = '''? (192.0.2.10) at aa:bb:cc:00:00:10 on en0 ifscope [ethernet]
+nas.lan (192.0.2.21) at aa:bb:cc:00:00:21 on en0 ifscope [ethernet]
+printer.lan (192.0.2.22) at aa:bb:cc:00:00:22 on en0 ifscope [ethernet]'''
+
+    def test_a_list_becomes_one_card_without_devices_already_recorded(self, wire):
+        Address.objects.create(device=Device.objects.get(asset_id='SRV-01'), ip='192.0.2.10', mac='aa:bb:cc:00:00:10')
+        wire.side_effect = [
+            step('next_asset_id', prefix='DEV', count=3),
+            step('propose_devices', devices=[
+                {'asset_id': 'DEV-01', 'name': 'DEV-01', 'ip': '192.0.2.10', 'mac': 'aa:bb:cc:00:00:10'},
+                {'asset_id': 'DEV-02', 'name': 'nas.lan', 'ip': '192.0.2.21', 'mac': 'aa:bb:cc:00:00:21'},
+                {'asset_id': 'DEV-03', 'name': 'printer.lan', 'ip': '192.0.2.22', 'mac': 'aa:bb:cc:00:00:22'}]),
+            finish('Two new devices.')]
+        response = self.ask('add these:\n' + self.ARP)
+        self.assertIn('"asset_ids": ["DEV-01", "DEV-02", "DEV-03"]', sent(wire))
+        proposal, = response.context['agent_result']['proposals']
+        self.assertEqual(proposal['title'], '2 devices: 2 new, 0 filled in')
+        self.assertIn(('Already recorded', '192.0.2.10 aa:bb:cc:00:00:10 is on SRV-01'), proposal['lines'])
+        self.assertNotContains(response, 'Edit before saving')
+        self.assertNotContains(response, 'Not used from your text')
+        saved = self.save(response)
+        self.assertRedirects(saved, '/devices/', fetch_redirect_response=False)
+        self.assertEqual(set(Device.objects.filter(asset_id__startswith='DEV-').values_list('name', flat=True)),
+                         {'nas.lan', 'printer.lan'})
+        self.assertEqual(Change.objects.filter(after='Added from the assistant').count(), 2)
+        self.assertEqual(self.save(response).status_code, 409)
+
+    def test_a_series_from_next_asset_id_may_be_continued(self, wire):
+        wire.side_effect = [step('next_asset_id', prefix='NAS'),
+                            step('propose_devices', devices=[
+                                {'asset_id': 'NAS-01', 'name': 'nas.lan', 'ip': '192.0.2.21'},
+                                {'asset_id': 'NAS-02', 'name': 'backup.lan', 'ip': '192.0.2.23'},
+                                {'asset_id': 'XYZ-07', 'name': 'other', 'ip': '192.0.2.24'}]),
+                            finish(), finish()]
+        self.ask('nas.lan 192.0.2.21, backup.lan 192.0.2.23, other 192.0.2.24')
+        self.assertIn('device 3: Not found in the person', sent(wire))
+        self.assertNotIn('device 2:', sent(wire))
+
+    def test_a_rack_must_come_from_the_person(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SW-05', name='Switch', rack='#%d' % self.rack.pk, start_u=5),
+                            finish(), finish()]
+        self.ask('add switch SW-05')
+        self.assertIn('The person did not name rack Lab / A', sent(wire))
+
+    def test_a_height_must_be_in_the_text(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SW-05', name='Switch', height_u=4), finish(), finish()]
+        self.ask('add switch SW-05, 1RU')
+        self.assertIn('height_u (the text does not say 4U)', sent(wire))
+        wire.side_effect = [step('propose_device', asset_id='SW-06', name='Switch', height_u=2), finish()]
+        self.assertEqual(len(self.ask('add switch SW-06, it is 2 U').context['agent_result']['proposals']), 1)
+
+    def test_a_position_without_a_rack_is_left_out(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SW-05', name='Switch', start_u=2, face='front'), finish()]
+        response = self.ask('add switch SW-05')
+        self.assertIn('start_u, face (no rack was given)', sent(wire))
+        self.assertEqual(response.context['agent_result']['proposals'][0]['title'], 'New device SW-05 (Switch)')
+
+    def test_a_management_url_needs_an_address_from_the_text(self, wire):
+        wire.side_effect = [step('propose_device', asset_id='SW-05', name='Switch',
+                                 management_url='https://198.51.100.1'), finish(), finish()]
+        self.ask('add switch SW-05')
+        self.assertIn('management_url (its address)', sent(wire))
+
+    def test_a_value_must_appear_as_a_whole_word(self, wire):
+        seen = 'printer.lan (192.0.2.5) at 4c:5e:0c:aa:bb:01, S/N CZ123, asset LAB-7.'
+        self.assertFalse(agent.grounded('asset_id', '5', seen))
+        self.assertFalse(agent.grounded('serial', 'CZ12', seen))
+        self.assertTrue(agent.grounded('serial', 'cz123', seen))
+        self.assertTrue(agent.grounded('asset_id', 'LAB-7', seen))
+        self.assertFalse(agent.grounded('asset_id', 'printer', seen))
+        wire.side_effect = [step('propose_device', asset_id='LAB-7', name='?'), finish(), finish()]
+        response = self.ask(seen)
+        self.assertIn('the asset ID is used instead', sent(wire))
+        self.assertEqual(response.context['agent_result']['proposals'][0]['title'], 'New device LAB-7 (LAB-7)')
+
+    def test_a_search_takes_one_string(self, wire):
+        wire.side_effect = [step('search_devices', query=['192.0.2.1']), finish()]
+        self.ask('find 192.0.2.1')
+        self.assertIn('query is one string', sent(wire))
+
+    def test_a_bad_row_rejects_the_whole_list_with_its_number(self, wire):
+        wire.side_effect = [
+            step('propose_devices', devices=[{'asset_id': 'SRV-01', 'name': 'x'},
+                                             {'asset_id': 'SRV-01', 'serial': 'MADEUP'}]),
+            finish(), finish()]
+        response = self.ask('add SRV-01 twice')
+        self.assertIn('device 2: Not found in the person', sent(wire))
+        self.assertEqual(response.context['agent_result']['proposals'], [])
 
     def test_filling_an_existing_device_keeps_stored_values(self, wire):
         wire.side_effect = [step('propose_device', asset_id='SRV-01', name='Renamed', serial='CZ123', vendor='HPE'),
@@ -279,3 +404,111 @@ class AgentTools(TestCase):
                          ['192.0.2.2', '192.0.2.3'])
         with self.assertRaises(agent.ToolError):
             agent.free_ips(self.user, {'network': '198.51.100.0/24'})
+
+
+JPEG = b'\xff\xd8\xff\xe0' + b'\x00' * 64
+
+
+@patch.dict('os.environ', {**AGENT_ENV, 'YOURINFRA_VISION_MODEL': 'fixture:vision'})
+@patch('infra.assistant.request_json')
+class AgentPhotos(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('operator')
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='infra'))
+        self.client.force_login(self.user)
+
+    def send(self, data=JPEG, name='label.jpg', **extra):
+        return self.client.post('/assistant/', {'photo': SimpleUploadedFile(name, data), **extra})
+
+    def test_the_text_of_a_photo_goes_to_the_agent_and_is_shown(self, wire):
+        wire.side_effect = [{'message': {'content': json.dumps({'text': 'DELL\nS/N 7XK2J93'})}, 'done_reason': 'stop'},
+                            step('propose_device', asset_id='SRV-02', name='Server', serial='7XK2J93'), finish('Ready.')]
+        response = self.send(question='add this as SRV-02')
+        first = wire.call_args_list[0].kwargs['data']
+        self.assertEqual(first['model'], 'fixture:vision')
+        self.assertEqual(len(first['messages'][-1]['images']), 1)
+        self.assertIn('S/N 7XK2J93', str(wire.call_args_list[1]))
+        self.assertContains(response, 'Read from the photo')
+        self.assertContains(response, 'New device SRV-02 (Server)')
+
+    def test_a_reply_in_a_code_block_is_read(self, wire):
+        fenced = '```json\n' + json.dumps({'text': 'S/N 7XK2J93'}) + '\n```'
+        wire.side_effect = [{'message': {'content': fenced}, 'done_reason': 'stop'},
+                            {'message': {'content': '```\n{"tool": "finish", "args": {"summary": "Read."}}\n```'},
+                             'done_reason': 'stop'}]
+        response = self.send()
+        self.assertContains(response, 'S/N 7XK2J93')
+        self.assertContains(response, 'Read.')
+
+    def test_a_photo_without_a_question_is_enough(self, wire):
+        wire.side_effect = [{'message': {'content': json.dumps({'text': 'S/N 1'})}, 'done_reason': 'stop'}, finish('Hm.')]
+        self.assertContains(self.send(), 'Hm.')
+
+    def test_only_images_within_the_limit_are_sent(self, wire):
+        self.assertContains(self.send(data=b'%PDF-1.7'), 'must be a JPEG, PNG or WebP', status_code=400)
+        self.assertContains(self.send(data=JPEG + b'\x00' * agent.PHOTO_LIMIT), 'larger than', status_code=400)
+        wire.assert_not_called()
+
+    def test_photos_need_a_vision_model(self, wire):
+        with patch.dict('os.environ', {'YOURINFRA_VISION_MODEL': ''}):
+            self.assertNotContains(self.client.get('/assistant/'), 'name="photo"')
+            self.assertContains(self.send(question='hello'), 'Reading photos is not set up', status_code=400)
+            wire.assert_not_called()
+        self.assertContains(self.client.get('/assistant/'), 'name="photo"')
+
+    def test_openai_gets_the_photo_as_a_data_url(self, wire):
+        from infra.assistant import model_reply
+        wire.return_value = {'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}
+        model_reply(('openai', 'm', 'https://api.openai.com/v1/chat/completions', 'k'), 's',
+                    [{'role': 'user', 'content': 'read'}], images=[('image/jpeg', JPEG)])
+        content = wire.call_args.kwargs['data']['messages'][-1]['content']
+        self.assertEqual(content[0], {'type': 'text', 'text': 'read'})
+        self.assertTrue(content[1]['image_url']['url'].startswith('data:image/jpeg;base64,/9j/'))
+
+
+@patch.dict('os.environ', {**AGENT_ENV, 'YOURINFRA_MAC_LOOKUP': '1'})
+@patch('infra.macvendor.time.sleep')
+@patch('infra.macvendor.request_text', return_value=(200, 'Dell Inc.'))
+@patch('infra.assistant.request_json')
+class MacVendorLookup(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.user = get_user_model().objects.create_user('operator')
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='infra'))
+        self.client.force_login(self.user)
+
+    def ask(self, question, **extra):
+        return self.client.post('/assistant/', {'question': question, **extra})
+
+    def test_only_prefixes_are_sent_and_only_with_consent(self, wire, online, sleep):
+        wire.side_effect = [finish('Dell.')]
+        response = self.ask('who made 4c-d9-8f-00-11-22 and da:a1:19:00:11:22?', mac_lookup='1')
+        online.assert_called_once_with('https://api.macvendors.com/4C:D9:8F')
+        self.assertIn('MAC vendors looked up online', sent(wire))
+        self.assertIn('Dell Inc.', sent(wire))
+        self.assertContains(response, 'MAC vendors looked up online (2)')
+        self.assertContains(response, 'locally administered')
+
+        wire.side_effect = [finish('No.')]
+        self.ask('who made 4c-d9-8f-00-11-22?')
+        online.assert_called_once()
+
+    def test_answers_are_cached(self, wire, online, sleep):
+        from infra import macvendor
+        self.assertEqual(macvendor.vendor('4cd98f001122')[1], 'Dell Inc.')
+        self.assertEqual(macvendor.vendor('4c:d9:8f:aa:bb:cc')[1:], ('Dell Inc.', 'from the cache'))
+        online.assert_called_once()
+
+    def test_the_option_needs_the_setting(self, wire, online, sleep):
+        self.assertContains(self.client.get('/assistant/'), 'name="mac_lookup"')
+        with patch.dict('os.environ', {'YOURINFRA_MAC_LOOKUP': ''}):
+            self.assertNotContains(self.client.get('/assistant/'), 'name="mac_lookup"')
+            wire.side_effect = [finish('No.')]
+            self.ask('who made 4c-d9-8f-00-11-22?', mac_lookup='1')
+        online.assert_not_called()
+
+    def test_a_failing_service_is_reported_to_the_model(self, wire, online, sleep):
+        online.return_value = (429, '')
+        wire.side_effect = [finish('Unknown.')]
+        self.assertContains(self.ask('who made 4c-d9-8f-00-11-22?', mac_lookup='1'), 'the lookup failed')

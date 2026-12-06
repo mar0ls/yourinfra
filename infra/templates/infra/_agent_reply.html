@@ -1,5 +1,8 @@
 <section class="panel agent-reply" aria-labelledby="agent-reply-title">
   <h2 id="agent-reply-title">Assistant</h2>
+  {% if agent_result.photo_text %}<details class="agent-steps" open><summary>Read from the photo</summary><pre class="photo-text">{{ agent_result.photo_text }}</pre></details>{% endif %}
+  {% if agent_result.vendors %}<details class="agent-steps"><summary>MAC vendors looked up online ({{ agent_result.vendors|length }})</summary>
+    <ul>{% for item in agent_result.vendors %}<li><code>{{ item.mac }}</code> {{ item.vendor }} <span class="muted">({{ item.note }})</span></li>{% endfor %}</ul></details>{% endif %}
   {% if agent_result.summary %}<p class="agent-summary">{{ agent_result.summary|linebreaksbr }}</p>{% endif %}
   {% if agent_result.failed %}<p class="alert alert-warning" role="status">No change was prepared: {{ agent_result.failed|join:" " }}</p>{% endif %}
   {% if agent_result.unused %}<p class="alert alert-warning" role="status">Not used from your text: {{ agent_result.unused|join:", " }}. Ask again or add them on the device page.</p>{% endif %}
@@ -18,7 +21,8 @@
     <form method="post" action="{% url 'apply_proposal' %}">{% csrf_token %}<input type="hidden" name="token" value="{{ proposal.token }}">
       {% if proposal.shared_with %}<p class="alert alert-warning">This IP is also recorded on {{ proposal.shared_with|join:", " }}.</p>
       <label class="proposal-confirm"><input type="checkbox" name="allow_duplicate" value="1" required> Record the IP anyway</label>{% endif %}
-      <button class="button primary">Save</button>
+      <div class="actions"><button class="button primary">Save</button>
+      {% if proposal.single and proposal.edit_id %}<a class="button" href="{% if proposal.update %}{% url 'device_edit' proposal.target %}{% else %}{% url 'device_add' %}{% endif %}?proposal={{ proposal.edit_id }}">Edit before saving</a>{% endif %}</div>
     </form>
     {% endif %}
   </article>

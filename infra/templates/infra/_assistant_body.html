@@ -15,10 +15,15 @@
     {% if agent_result %}{% include 'infra/_agent_reply.html' %}{% endif %}
     {% if diagnostic_device %}{% include 'infra/diagnostic.html' %}{% endif %}
     <section class="panel assistant-composer">
-      <form method="post" id="assistant-form">{% csrf_token %}
+      <form method="post" id="assistant-form"{% if photo_available %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
         {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
         <label for="question">Question or command</label>
-        <textarea id="question" name="question" rows="{% if agent_available %}5{% else %}3{% endif %}" required maxlength="{{ question_limit }}" placeholder="{% if agent_available %}e.g. Add a server: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15, rack A U7{% else %}e.g. search ABC1234{% endif %}" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
+        <textarea id="question" name="question" rows="{% if agent_available %}5{% else %}3{% endif %}"{% if not photo_available %} required{% endif %} maxlength="{{ question_limit }}" placeholder="{% if agent_available %}e.g. Add a server: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15, rack A U7{% else %}e.g. search ABC1234{% endif %}" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
+        {% if photo_available %}<div class="assistant-photo"><label for="photo">Photo of a label or screen (optional)</label>
+        <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" aria-describedby="photo-help">
+        <p id="photo-help" class="muted">The browser makes large photos smaller before sending. The model's reading is shown with the answer.</p></div>{% endif %}
+        {% if mac_lookup_available %}<div class="assistant-mode"><label><input type="checkbox" name="mac_lookup" value="1" aria-describedby="mac-lookup-help"> Look up vendors of the MAC addresses online</label>
+        <p id="mac-lookup-help" class="muted">For this question only. The first half of each MAC address from your text is sent to api.macvendors.com; random (locally administered) addresses are not.</p></div>{% endif %}
         <p id="question-help" class="muted">Do not enter passwords, keys or tokens.{% if agent_available %} Your text and the records the assistant looks up are sent to the configured model. Changes are saved only when you approve them.{% endif %}</p>
         {% if diagnostic_available %}
         <div class="assistant-mode">

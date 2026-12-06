@@ -28,6 +28,7 @@
     {% include 'infra/_field.html' with field=form.service_tag %}
   </div></section>
   <section class="panel"><div class="panel-head"><h2>Location</h2>{% if form.rack and perms.infra.add_rack %}<a href="{% url 'rack_add' %}">New rack</a>{% endif %}</div>
+    {% if from_proposal %}<p class="alert alert-info" role="status">{% include 'infra/_icon.html' with name='chat' %}<span>Filled in from the assistant's card. Check the fields and save; the card itself is not used.</span></p>{% endif %}
     {% if position_prefilled %}<p class="alert alert-info" role="status">{% include 'infra/_icon.html' with name='rack' %}<span>The position you picked on the rack view is filled in. Save to move the device.</span></p>{% endif %}
     {% if form.rack %}<p class="muted">Pick a rack and the lowest U the device occupies, or leave the rack empty and describe the location.{% if not creating %} <a id="pick-unit" data-place="{{ device_pk }}" href="{% if form.instance.rack_id %}{% url 'rack' form.instance.rack_id %}?place={{ device_pk }}{% else %}{% url 'rack_list' %}{% endif %}"{% if not form.instance.rack_id %} hidden{% endif %}>Pick a free unit on the rack view</a>{% endif %}</p>{% else %}<p class="muted">Changing the rack position requires permission to view racks.</p>{% endif %}
     <div class="form-grid">

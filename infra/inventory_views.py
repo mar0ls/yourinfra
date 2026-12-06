@@ -14,6 +14,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from . import agent
 from .attention import WARRANTY_SOON_DAYS, unconnected_ports
 from .duplicates import other_holders, shared_ips
 from .forms import DEVICE_FIELDS, AddressFormSet, DeviceForm, RackForm, edit_token, rack_token
@@ -298,9 +299,12 @@ def device_editor(request, pk):
     data = request.POST if request.method == 'POST' else None
     status, conflict, duplicates = 200, '', []
     initial = {}
+    proposed = proposed_row(request, pk) if data is None else None
     if data is None:
         # The rack view links here with the clicked position filled in, also to move a device.
         initial = {name: request.GET[name] for name in ('rack', 'start_u', 'face') if name in request.GET}
+        if proposed:
+            initial.update(proposed['fields'])
     try:
         with transaction.atomic():
             device = Device() if creating else Device.objects.select_for_update().get(pk=pk)
@@ -313,8 +317,10 @@ def device_editor(request, pk):
             if show_addresses:
                 # Prefill only the unsubmitted form: as bound "initial" an untouched row would be ignored.
                 prefill = requested_ip(request) if creating and data is None else None
-                formset = AddressFormSet(data, instance=device, prefix='addresses',
-                                         initial=[{'ip': prefill}] if prefill else None, **rights)
+                address = [{'ip': prefill}] if prefill else None
+                if proposed and (proposed['ip'] or proposed['mac']):
+                    address = [{'ip': proposed['ip'] or None, 'mac': proposed['mac'], 'role': proposed['role']}]
+                formset = AddressFormSet(data, instance=device, prefix='addresses', initial=address, **rights)
                 formset.can_delete = can_delete
             if data is not None:
                 if not creating and data.get('state') != token:
@@ -350,8 +356,21 @@ def device_editor(request, pk):
         'conflict': conflict, 'can_delete_addresses': can_delete, 'duplicates': duplicates,
         'duplicate_ips': sorted({holder.ip for holder in duplicates}), 'next': next_path,
         'free_networks': free_networks(user) if rights['can_add'] or rights['can_change'] else [],
-        'position_prefilled': not creating and bool(initial),
+        'position_prefilled': not creating and bool(initial) and not proposed,
+        'from_proposal': bool(proposed),
     }, status=status)
+
+
+def proposed_row(request, pk):
+    """A row of an assistant card that this form was opened from, if it is meant for this form."""
+    rows = agent.card_rows(request, request.GET.get('proposal'))
+    try:
+        row = rows[int(request.GET.get('row', 0))] if rows else None
+    except (IndexError, ValueError):
+        return None
+    if row is None or row['pk'] != pk or row['action'] == 'skip':
+        return None
+    return row
 
 
 def rack_usage(rack):

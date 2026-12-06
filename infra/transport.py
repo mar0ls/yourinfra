@@ -3,7 +3,7 @@ import json
 import socket
 import ssl
 from http.client import HTTPSConnection
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
@@ -56,3 +56,13 @@ def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, he
         return json.loads(body)
     except RecursionError:
         raise ValueError('Upstream body is nested too deeply') from None
+
+
+def request_text(url, *, timeout=5, max_bytes=1024):
+    """GET a short plain-text answer, without proxies or redirects. Returns (status, text)."""
+    request = Request(url, headers={'Accept': 'text/plain', 'User-Agent': 'YourInfra'})
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
+            return response.status, response.read(max_bytes).decode('utf-8', 'replace')
+    except HTTPError as exc:
+        return exc.code, ''

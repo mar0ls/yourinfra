@@ -25,8 +25,8 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from qrcode.image.svg import SvgPathImage
 
 from . import attention
-from . import agent
-from .assistant import agent_config, diagnostic_action, diagnostic_config, direct_action, model_action, validated
+from . import agent, macvendor
+from .assistant import agent_config, vision_config, diagnostic_action, diagnostic_config, direct_action, model_action, validated
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
@@ -407,13 +407,18 @@ def assistant(request):
     limit = AGENT_QUESTION_LIMIT if agent_model else QUESTION_LIMIT
     in_panel = request.GET.get('panel') == '1' or request.POST.get('panel') == '1'
     context = {'diagnostic_available': bool(config) and request.user.has_perm('infra.view_service'),
-               'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit}
+               'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit,
+               'photo_available': bool(agent_model and vision_config()),
+               'mac_lookup_available': bool(agent_model) and macvendor.enabled()}
     status = 200
     if request.method == 'POST' and request.POST.get('clear_history') == '1':
         request.session[ASSISTANT_THREAD_SESSION_KEY] = []
     elif request.method == 'POST':
         example = {'lookup': 'search ABC1234', 'status': 'status'}.get(request.POST.get('example'))
         question = example or request.POST.get('question', '').strip()
+        photo = request.FILES.get('photo') if agent_model and not example else None
+        if photo and not question:
+            question = 'Add or fill in the device in this photo.'
         followup = None if example else request.POST.get('followup')
         diagnostic = not example and (followup is not None or request.POST.get('mode') == 'diagnostic')
         context['diagnostic_selected'] = diagnostic
@@ -421,9 +426,20 @@ def assistant(request):
         if not 1 <= len(question) <= limit:
             context['error'] = f'The question must be 1 to {limit} characters long.'
             status = 400
-        elif agent_model and not diagnostic and not direct_action(question):
-            result = agent.run(agent_model, request.user, question, request.session.get(ASSISTANT_THREAD_SESSION_KEY, []))
-            context.update(agent_result=result, question='')
+        elif agent_model and not diagnostic and (photo or not direct_action(question)):
+            try:
+                text = agent.read_photo(photo) if photo else ''
+            except ValueError as exc:
+                context['error'] = str(exc)
+                status = 400
+            else:
+                asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
+                online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
+                result = agent.run(agent_model, request.user, asked, request.session.get(ASSISTANT_THREAD_SESSION_KEY, []),
+                                   online=online)
+                result['photo_text'] = text
+                agent.keep_cards(request.session, result['proposals'])
+                context.update(agent_result=result, question='')
         elif diagnostic:
             if not request.user.has_perm('infra.view_service'):
                 raise PermissionDenied
@@ -550,6 +566,9 @@ def apply_proposal(request):
         data = agent.load_proposal(request.user, request.POST.get('token', ''))
         if data['kind'] == 'device':
             device = save_device_proposal(request, data)
+            if device is None:
+                messages.success(request, f'{len(data["plan"])} devices saved.')
+                return redirect('device_list')
             messages.success(request, f'{device.asset_id} saved.')
         elif data['kind'] == 'ports':
             device = save_port_proposal(request, data)
@@ -570,14 +589,14 @@ def save_device_proposal(request, data):
         raise PermissionDenied
     plan = data['plan']
     require_import_update_permission(request, plan)
-    if plan[0]['shared_with'] and not request.POST.get('allow_duplicate'):
-        raise ValidationError('The IP address is already recorded elsewhere. Confirm it on the card to save anyway.')
-    apply_csv([data['row']], plan, actor=request.user, source='Assistant')
-    if plan[0]['action'] == 'update':
-        return Device.objects.get(pk=plan[0]['pk'])
-    device = Device.objects.get(asset_id__iexact=plan[0]['asset_id'])
-    note_change([device.pk], request.user, 'Added from the assistant')
-    return device
+    if any(item['shared_with'] for item in plan) and not request.POST.get('allow_duplicate'):
+        raise ValidationError('An IP address is already recorded elsewhere. Confirm it on the card to save anyway.')
+    apply_csv(data['rows'], plan, actor=request.user, source='Assistant')
+    created = list(Device.objects.filter(asset_id__in=[item['asset_id'] for item in plan if item['action'] == 'create']))
+    note_change([device.pk for device in created], request.user, 'Added from the assistant')
+    if len(plan) > 1:
+        return None
+    return created[0] if created else Device.objects.get(pk=plan[0]['pk'])
 
 
 def save_port_proposal(request, data):

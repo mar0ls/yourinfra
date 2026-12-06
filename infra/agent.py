@@ -6,6 +6,7 @@ Each turn is bounded by a number of steps and a time limit.
 """
 import json
 import re
+import secrets
 import time
 from collections import Counter
 from ipaddress import ip_address, ip_network
@@ -17,7 +18,8 @@ from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db.models import Count
 
-from .assistant import model_reply
+from . import macvendor
+from .assistant import model_reply, vision_config
 from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
 from .ipam import free_addresses, occupants_by_network
@@ -27,6 +29,8 @@ from .search import clean_query, device_filter
 
 PROMPT_VERSION = 'agent-v1'
 PROMPT = (Path(__file__).parent / 'prompts' / f'{PROMPT_VERSION}.txt').read_text(encoding='utf-8')
+PHOTO_PROMPT = (Path(__file__).parent / 'prompts' / 'photo-v1.txt').read_text(encoding='utf-8')
+PHOTO_LIMIT = 900 * 1024  # the browser shrinks photos; the whole request may not exceed 1 MiB
 PROPOSAL_SALT = 'infra.agent-proposal.v1'
 PROPOSAL_MAX_AGE = 15 * 60
 MAX_STEPS = 10  # tool calls; reminders and one malformed reply come on top
@@ -49,6 +53,22 @@ class ToolError(Exception):
     pass
 
 
+class Seen(str):
+    """Everything the model was given in this question; `person` is the part the person wrote."""
+
+    def __new__(cls, text, person):
+        seen = super().__new__(cls, text)
+        seen.person = person
+        return seen
+
+
+def parse_reply(content):
+    """The JSON object of a model reply, also when the model wrapped it in a Markdown code block."""
+    text = content.strip()
+    fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', text, re.S)
+    return json.loads(fenced[1] if fenced else text)
+
+
 def resolve_rack(ident):
     ident = str(ident or '').strip()
     if ident.startswith('#') and ident[1:].isdigit() and len(ident) <= 19:
@@ -68,12 +88,22 @@ def find_device(asset_id):
     return device
 
 
+def continues_issued(asset_id, seen):
+    """A new asset ID in the series of a prefix that next_asset_id returned in this question."""
+    prefixes = set(re.findall(r'"([A-Z][A-Z0-9_]{0,19})-\d+"', seen))
+    match = re.fullmatch(r'([A-Za-z][A-Za-z0-9_]{0,19})-\d+', asset_id)
+    return bool(match) and match[1].upper() in prefixes
+
+
 def grounded(key, value, seen):
     text = seen.casefold()
     if key == 'mac':
         digits = re.sub(r'[^0-9a-f]', '', value.lower())
         return any(re.sub(r'[^0-9a-f]', '', found) == digits for found in MAC_TEXT.findall(text))
-    return value.casefold() in text
+    if key == 'ip':
+        return value.casefold() in text
+    # A whole word, so that "5" does not count as found inside 192.0.2.5 or 4c:5e.
+    return re.search(rf'(?<!\w)(?<!\w[.:-]){re.escape(value.casefold())}(?!\w|[.:-]\w)', text) is not None
 
 
 def addresses_in(text):
@@ -101,7 +131,9 @@ def device_summary(device):
 
 
 def search_devices(user, args, seen=''):
-    query = clean_query(str(args.get('query', '')))
+    if not isinstance(args.get('query'), str):
+        raise ToolError('query is one string, such as an IP, a MAC or a serial number. Search one value per call.')
+    query = clean_query(args['query'])
     if not query:
         raise ToolError('Give a query.')
     devices = list(Device.objects.select_related('rack').prefetch_related('addresses')
@@ -169,13 +201,17 @@ def free_ips(user, args, seen=''):
 def next_asset_id(user, args, seen=''):
     prefix = str(args.get('prefix', '')).strip().rstrip('-').upper()
     if not ASSET_PREFIX.fullmatch(prefix):
-        raise ToolError('prefix is letters and digits, e.g. SRV or SW.')
+        raise ToolError(f'prefix is letters and digits. Prefixes in use: {", ".join(prefixes_in_use()) or "none yet"}. '
+                        'Example: {"tool": "next_asset_id", "args": {"prefix": "DEV", "count": 3}}')
     pattern = re.compile(rf'{re.escape(prefix)}-(\d+)', re.I)
     numbers = [match for match in (pattern.fullmatch(value) for value in
                Device.objects.filter(asset_id__istartswith=f'{prefix}-').values_list('asset_id', flat=True)) if match]
     highest = max((int(match[1]) for match in numbers), default=0)
     width = max([2, *(len(match[1]) for match in numbers)])
+    count = min(max(int(args.get('count', 1) or 1), 1), MAX_DEVICES)
     result = {'asset_id': f'{prefix}-{highest + 1:0{width}d}'}
+    if count > 1:
+        result['asset_ids'] = [f'{prefix}-{highest + number:0{width}d}' for number in range(1, count + 1)]
     if not numbers:
         result['prefixes_in_use'] = prefixes_in_use()
         if result['prefixes_in_use']:
@@ -189,59 +225,147 @@ def prefixes_in_use():
     return [prefix for prefix, _ in counts.most_common(20)]
 
 
-def propose_device(user, args, seen=''):
+MAX_DEVICES = 50
+FIELD_LABELS = {'asset_id': 'Asset ID', 'name': 'Name', 'service_tag': 'Service Tag', 'start_u': 'Start unit',
+                'height_u': 'Height (U)', 'warranty_until': 'Warranty until', 'management_url': 'Management URL'}
+
+
+def prepare_row(args, seen, ignored):
+    """One device from the model, checked like a CSV import row."""
+    if not isinstance(args, dict):
+        raise ToolError('Each device is an object with fields.')
     unknown = sorted(set(args) - set(DEVICE_ARGS))
     if unknown:
         raise ToolError(f'Unknown fields: {", ".join(unknown)}. Allowed: {", ".join(DEVICE_ARGS)}.')
     row = {key: str(value).strip() for key, value in args.items() if value not in (None, '')}
+    if not row.get('asset_id'):
+        raise ToolError('asset_id is missing. Use the one the person gave, or call next_asset_id first, e.g. '
+                        '{"tool": "next_asset_id", "args": {"prefix": "DEV"}}.')
     existing = Device.objects.filter(asset_id__iexact=row.get('asset_id', '')).first()
     made_up = [key for key in GROUNDED if row.get(key) and not grounded(key, row[key], seen)]
-    if not existing and row.get('asset_id') and not grounded('asset_id', row['asset_id'], seen):
+    if not existing and row.get('asset_id') and not grounded('asset_id', row['asset_id'], seen) \
+            and not continues_issued(row['asset_id'], seen):
         made_up.insert(0, 'asset_id (use the one the person gave or call next_asset_id)')
+    height = row.get('height_u', '1')
+    if height != '1' and not re.search(rf'(?<!\d){re.escape(height)}\s?(?:u|ru|he)\b', seen, re.I):
+        made_up.append(f'height_u (the text does not say {height}U)')
+    host = urlsplit(row.get('management_url', '')).hostname or ''
+    if row.get('management_url') and not grounded('ip', host or row['management_url'], seen):
+        made_up.append('management_url (its address)')
     if made_up:
         raise ToolError(f'Not found in the person\'s text or a tool result: {", ".join(made_up)}. '
                         'Leave out values you do not have.')
-    host = urlsplit(row.get('management_url', '')).hostname or ''
     if host and not row.get('ip') and not row.get('mac'):
         try:
             row.update(ip=str(ip_address(host)), role='management')
         except ValueError:
             pass
-    ignored = []
     if row.get('rack') and row.get('location'):
-        ignored.append('location (a device in a rack takes its position from the rack)')
+        ignored.append(f'{row.get("asset_id", "?")}: location (a device in a rack takes its position from the rack)')
         del row['location']
     if existing and not row.get('name'):
         row['name'] = existing.name
+    if not any(char.isalnum() for char in row.get('name', '')) and row.get('asset_id'):
+        if row.get('name'):
+            ignored.append(f'{row["asset_id"]}: name "{row["name"]}" (the asset ID is used instead)')
+        row['name'] = row['asset_id']
+    if not row.get('rack'):
+        dropped = [key for key in ('start_u', 'face') if row.pop(key, None)]
+        if dropped:
+            ignored.append(f'{row["asset_id"]}: {", ".join(dropped)} (no rack was given)')
     if row.get('rack'):
-        row['rack'] = str(resolve_rack(row['rack']))
+        rack = resolve_rack(row['rack'])
+        person = getattr(seen, 'person', seen)
+        if not any(grounded('rack', name, person) for name in (rack.name, str(rack), f'#{rack.pk}')):
+            raise ToolError(f'The person did not name rack {rack} for this device. Leave out rack, start_u and '
+                            'height_u unless the person says where the device is.')
+        row['rack'] = str(rack)
     try:
-        row = check_row(row, rack_lookup())
-        plan = plan_csv([row])
+        return check_row(row, rack_lookup())
     except ValidationError as exc:
         raise ToolError(describe_errors(exc, row)) from None
+
+
+def recorded_elsewhere(row):
+    """For a row that names no existing device: the device that already has its MAC or IP."""
+    if Device.objects.filter(asset_id__iexact=row['asset_id']).exists():
+        return None
+    address = None
+    if row.get('mac'):
+        address = Address.objects.select_related('device').filter(mac=row['mac']).first()
+    if address is None and row.get('ip'):
+        address = Address.objects.select_related('device').filter(ip=row['ip']).first()
+    return address
+
+
+def device_card(user, rows, ignored, recorded=()):
+    try:
+        plan = plan_csv(rows)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
-    item = plan[0]
-    if item['action'] == 'update' and not user.has_perm('infra.change_device'):
+    if any(item['action'] == 'update' for item in plan) and not user.has_perm('infra.change_device'):
         raise ToolError('This account cannot change existing devices.')
-    if 'rack' in item['fields'] and not user.has_perm('infra.view_rack'):
+    if any('rack' in item['fields'] for item in plan) and not user.has_perm('infra.view_rack'):
         raise ToolError('This account cannot place devices in racks.')
-    if item['action'] == 'skip':
-        return {'result': f'{item["asset_id"]} already has these values; nothing to propose.',
-                'differs_from_stored': item['kept']}
-    labels = {'asset_id': 'Asset ID', 'name': 'Name', 'service_tag': 'Service Tag', 'start_u': 'Start unit',
-              'height_u': 'Height (U)', 'warranty_until': 'Warranty until', 'management_url': 'Management URL'}
-    lines = [(labels.get(key, key.replace('_', ' ').capitalize()), value) for key, value in item['shown']]
-    if item['ip'] or item['mac']:
-        lines.append(('Address', ' · '.join(filter(None, (item['ip'], item['mac'], item['role'])))))
-    create = item['action'] == 'create'
-    return {'ignored': ignored, 'proposal': {
-        'used': ' '.join(str(value) for value in row.values()),
-        'kind': 'device', 'payload': {'row': row, 'plan': plan},
-        'title': f'New device {item["asset_id"]} ({item["name"]})' if create else f'Fill in {item["asset_id"]} ({item["name"]})',
-        'lines': lines, 'kept': item['kept'], 'shared_with': item['shared_with'],
-        'target': item['pk'] or item['asset_id'].casefold()}}
+    changes = [item for item in plan if item['action'] != 'skip']
+    if not changes:
+        return {'result': 'These devices already have these values; nothing to propose.',
+                'differs_from_stored': {item['asset_id']: item['kept'] for item in plan if item['kept']},
+                'already_recorded': list(recorded)}
+    # Addresses found on other devices count as handled, so they are not reported as left out.
+    used = ' '.join([*(str(value) for row in rows for value in row.values()), *recorded])
+    shared = [f'{item["asset_id"]}: {", ".join(item["shared_with"])}' for item in plan if item['shared_with']]
+    kept = [f'{item["asset_id"]}: {", ".join(item["kept"])}' for item in plan if item['kept']]
+    if len(plan) == 1:
+        item = plan[0]
+        lines = [(FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()), value) for key, value in item['shown']]
+        if item['ip'] or item['mac']:
+            lines.append(('Address', ' · '.join(filter(None, (item['ip'], item['mac'], item['role'])))))
+        create = item['action'] == 'create'
+        title = f'New device {item["asset_id"]} ({item["name"]})' if create else f'Fill in {item["asset_id"]} ({item["name"]})'
+        return {'ignored': ignored, 'already_recorded': list(recorded), 'proposal': {
+            'used': used, 'kind': 'device', 'payload': {'rows': rows, 'plan': plan}, 'title': title, 'lines': lines,
+            'kept': item['kept'], 'shared_with': item['shared_with'],
+            'target': item['pk'] or item['asset_id'].casefold(), 'update': not create, 'single': True}}
+    created = sum(item['action'] == 'create' for item in plan)
+    lines = []
+    for item in changes:
+        what = 'new' if item['action'] == 'create' else 'fill in: ' + ', '.join(key for key, _ in item['shown'])
+        parts = [what, item['name'], item['ip'], item['mac']]
+        lines.append((item['asset_id'], ' · '.join(filter(None, parts))))
+    lines += [('Already recorded', entry) for entry in recorded]
+    return {'ignored': ignored, 'already_recorded': list(recorded), 'proposal': {
+        'used': used, 'kind': 'device', 'payload': {'rows': rows, 'plan': plan},
+        'title': f'{len(changes)} devices: {created} new, {len(changes) - created} filled in',
+        'lines': lines, 'kept': kept, 'shared_with': shared, 'target': 'batch', 'update': False, 'single': False}}
+
+
+def propose_device(user, args, seen=''):
+    ignored = []
+    return device_card(user, [prepare_row(args, seen, ignored)], ignored)
+
+
+def propose_devices(user, args, seen=''):
+    given = args.get('devices')
+    if not isinstance(given, list) or not 1 <= len(given) <= MAX_DEVICES:
+        raise ToolError(f'devices is a list of 1 to {MAX_DEVICES} device objects.')
+    rows, ignored, recorded, problems = [], [], [], []
+    for index, device in enumerate(given, 1):
+        try:
+            row = prepare_row(device, seen, ignored)
+        except ToolError as exc:
+            problems.append(f'device {index}: {exc}')
+            continue
+        holder = recorded_elsewhere(row)
+        if holder:
+            recorded.append(f'{" ".join(filter(None, (row.get("ip"), row.get("mac"))))} is on {holder.device.asset_id}')
+        else:
+            rows.append(row)
+    if problems:
+        raise ToolError(' '.join(problems[:5]) + (f' And {len(problems) - 5} more.' if len(problems) > 5 else ''))
+    if not rows:
+        return {'result': 'Every address is already recorded; nothing to propose.', 'already_recorded': recorded}
+    return device_card(user, rows, ignored, recorded)
 
 
 def propose_ports(user, args, seen=''):
@@ -291,6 +415,23 @@ def propose_move(user, args, seen=''):
         'target': device.pk}}
 
 
+MAC_LOOKUPS = 10  # per question
+
+
+def mac_vendors(text):
+    """Vendors of the MAC addresses in the person's text, looked up before the model starts."""
+    found = []
+    for mac in addresses_in(text):
+        if ':' not in mac or len(mac) != 17 or len(found) >= MAC_LOOKUPS:
+            continue
+        try:
+            prefix, name, note = macvendor.vendor(mac)
+        except (ValueError, OSError):
+            name, note = None, 'the lookup failed'
+        found.append({'mac': mac, 'vendor': name or 'unknown', 'note': note})
+    return found
+
+
 TOOLS = {
     'search_devices': (('infra.view_device',), search_devices,
                        'Find devices by asset ID, name, serial, Service Tag, vendor, model, IP or MAC. args: {query}'),
@@ -302,11 +443,16 @@ TOOLS = {
     'free_ips': (('infra.view_device', 'infra.view_subnet'), free_ips,
                  'Lowest unrecorded addresses of a network. args: {network, count?}'),
     'next_asset_id': (('infra.view_device',), next_asset_id,
-                      'Next free asset ID for a prefix; for a new prefix it lists the prefixes in use. args: {prefix}'),
+                      'Next free asset IDs for a prefix; for a new prefix it lists the prefixes in use. '
+                      'args: {prefix, count?}'),
     'propose_device': (('infra.view_device', 'infra.add_device', 'infra.add_address'), propose_device,
                        'Propose a new device, or filling empty fields of an existing one. args: {asset_id, name, '
                        'vendor?, model?, serial?, service_tag?, location?, rack?, start_u?, height_u? (default 1), face?, '
                        'warranty_until? (YYYY-MM-DD), management_url?, ip?, mac?, role?}'),
+    'propose_devices': (('infra.view_device', 'infra.add_device', 'infra.add_address'), propose_devices,
+                        'Propose several devices at once, e.g. from arp -a or a list; one card for all. '
+                        'Devices whose MAC or IP is already recorded are left out and reported. '
+                        f'args: {{devices: [up to {MAX_DEVICES} objects with the propose_device fields]}}'),
     'propose_ports': (('infra.view_device', 'infra.view_networkport', 'infra.add_networkport'), propose_ports,
                       'Propose adding ports to a device. args: {asset_id, names} (e.g. "ether[1-24]")'),
     'propose_move': (('infra.view_device', 'infra.change_device', 'infra.view_rack'), propose_move,
@@ -331,6 +477,65 @@ def load_proposal(user, token):
     return data
 
 
+CARDS_SESSION_KEY = 'agent_cards'
+CARDS_KEPT = 30
+
+
+def keep_cards(session, proposals):
+    """Remember card tokens under short IDs, so that an edit link does not carry the record in its URL."""
+    cards = session.get(CARDS_SESSION_KEY, {})
+    for proposal in proposals:
+        if proposal.get('token'):
+            proposal['edit_id'] = secrets.token_urlsafe(8)
+            cards[proposal['edit_id']] = proposal['token']
+    session[CARDS_SESSION_KEY] = dict(list(cards.items())[-CARDS_KEPT:])
+
+
+def card_rows(request, edit_id):
+    """The planned rows of a device card from this session, or None."""
+    token = request.session.get(CARDS_SESSION_KEY, {}).get(edit_id or '')
+    try:
+        data = load_proposal(request.user, token or '')
+    except signing.BadSignature:
+        return None
+    return data['plan'] if data.get('kind') == 'device' else None
+
+
+def photo_type(data):
+    if data.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+
+def read_photo(upload):
+    """The text a vision model reads from an uploaded photo. Raises ValueError with a message for the person."""
+    config = vision_config()
+    if config is None:
+        raise ValueError('Reading photos is not set up. Set YOURINFRA_VISION_MODEL.')
+    data = upload.read(PHOTO_LIMIT + 1)
+    if len(data) > PHOTO_LIMIT:
+        raise ValueError(f'The photo is larger than {PHOTO_LIMIT // 1024} KiB.')
+    mime = photo_type(data)
+    if mime is None:
+        raise ValueError('The photo must be a JPEG, PNG or WebP image.')
+    try:
+        content = model_reply(config, PHOTO_PROMPT, [{'role': 'user', 'content': 'Transcribe the text in this photo.'}],
+                              images=[(mime, data)], max_tokens=800, timeout=60, context=8192)
+        text = parse_reply(content).get('text', '')
+    except OSError:
+        raise ValueError('The model could not be reached to read the photo.') from None
+    except (ValueError, AttributeError):
+        raise ValueError('The model did not return the text of the photo.') from None
+    text = str(text).strip()[:3000]
+    if not text:
+        raise ValueError('No text was found in the photo.')
+    return text
+
+
 def brief(observation):
     if 'error' in observation:
         return f'error: {observation["error"]}'[:160]
@@ -348,6 +553,8 @@ def brief(observation):
         return f'unrecorded: {", ".join(observation["unrecorded"]) or "none"}'
     if 'result' in observation:
         return observation['result'][:160]
+    if 'asset_ids' in observation:
+        return f'{observation["asset_ids"][0]} … {observation["asset_ids"][-1]}'
     if 'asset_id' in observation and 'name' not in observation:
         return observation['asset_id']
     return 'done'
@@ -362,11 +569,17 @@ def history_messages(thread):
     return messages
 
 
-def run(config, user, question, thread=()):
+def run(config, user, question, thread=(), online=False):
     tools = available_tools(user)
     system = PROMPT.replace('{tools}', '\n'.join(f'- {name}: {tool[2]}' for name, tool in tools.items()))
     messages = [*history_messages(thread), {'role': 'user', 'content': question}]
     seen = [message['content'] for message in messages if message['role'] == 'user']
+    person = list(seen)
+    vendors = mac_vendors(question) if online else []
+    if vendors:
+        looked_up = 'MAC vendors looked up online by the person\'s choice: ' + json.dumps(vendors)
+        messages[-1] = {'role': 'user', 'content': f'{question}\n\n{looked_up}'}
+        seen.append(looked_up)
     result = {'summary': '', 'steps': [], 'proposals': [], 'stopped': ''}
     deadline = time.monotonic() + TIME_LIMIT
     repeats, malformed, nudged = Counter(), 0, set()
@@ -377,8 +590,8 @@ def run(config, user, question, thread=()):
             result['stopped'] = 'The time limit for one question was reached.'
             break
         try:
-            content = model_reply(config, system, messages, max_tokens=700, timeout=min(remaining, 60), context=16384)
-            action = json.loads(content)
+            content = model_reply(config, system, messages, max_tokens=1500, timeout=min(remaining, 60), context=16384)
+            action = parse_reply(content)
             if not isinstance(action, dict) or not isinstance(action.get('tool'), str) or \
                     not isinstance(action.get('args', {}), dict):
                 raise ValueError
@@ -428,7 +641,7 @@ def run(config, user, question, thread=()):
         try:
             if tool is None:
                 raise ToolError(f'Unknown or unavailable tool "{name}". Available: {", ".join(tools)}.')
-            observation = tool[1](user, args, '\n'.join(seen))
+            observation = tool[1](user, args, Seen('\n'.join(seen), '\n'.join(person)))
         except ToolError as exc:
             observation = {'error': str(exc)}
         except (TypeError, ValueError):
@@ -459,4 +672,5 @@ def run(config, user, question, thread=()):
     if result['proposals']:
         result['unused'] = unused_addresses(question, result['proposals'])
     result['failed'] = list(failed.values())
+    result['vendors'] = vendors
     return result

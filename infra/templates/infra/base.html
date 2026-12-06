@@ -90,6 +90,7 @@
 <script src="{% static 'infra/assistant_dock.js' %}" defer></script>
 {% endif %}
 <script src="{% static 'infra/app.js' %}" defer data-enhance></script>
+{% if perms.infra.view_device %}<script src="{% static 'infra/assistant_photo.js' %}" defer></script>{% endif %}
 <script src="{% static 'infra/search.js' %}" defer></script>
 <script src="{% static 'infra/scan.js' %}" defer></script>
 {% endif %}

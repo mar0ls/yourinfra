@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -69,8 +70,18 @@ def model_content(config, system, question):
     return model_reply(config, system, [{'role': 'user', 'content': question}])
 
 
-def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context=None):
+def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context=None, images=()):
     provider, model, url, token = config
+    messages = list(messages)
+    if images:
+        last = dict(messages[-1])
+        encoded = [(mime, base64.b64encode(data).decode()) for mime, data in images]
+        if provider == 'ollama':
+            last['images'] = [data for _, data in encoded]
+        else:
+            last['content'] = [{'type': 'text', 'text': last['content']}, *(
+                {'type': 'image_url', 'image_url': {'url': f'data:{mime};base64,{data}'}} for mime, data in encoded)]
+        messages[-1] = last
     payload = {'model': model, 'stream': False, 'messages': [{'role': 'system', 'content': system}, *messages]}
     if provider == 'ollama':
         options = {'num_predict': max_tokens, 'temperature': 0}
@@ -157,3 +168,13 @@ def agent_config():
         return model_config()
     except ValueError:
         return None
+
+
+def vision_config():
+    """The agent's provider with YOURINFRA_VISION_MODEL, a model that reads photos, or None."""
+    config = agent_config()
+    model = os.getenv('YOURINFRA_VISION_MODEL', '')
+    if not config or not model:
+        return None
+    provider, _, url, token = config
+    return provider, model, url, token
