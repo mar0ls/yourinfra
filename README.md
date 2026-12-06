@@ -379,6 +379,8 @@ Serial Number: 7XK2J93
 iDRAC at 192.0.2.15, MAC 4c:d9:8f:00:11:22
 ```
 
+![A card from the agent: a new device from pasted dmidecode output, with rack position and iDRAC address](docs/img/agent.png)
+
 The model can search devices, read one device (without its notes), list racks and the units where a device fits, list networks and their unrecorded addresses, and get the next asset ID for a prefix such as `SRV`. It cannot write. A new device, fields to fill in, an address, ports or a move come back as a card that you save or ignore:
 
 - A card is checked like a row of the CSV import: it fills only empty fields of an existing device, and an IP held by another device needs a confirmation on the card.
