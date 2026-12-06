@@ -3,7 +3,7 @@ updates:
   - package-ecosystem: pip
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     ignore:
       # Stay on the 5.2 LTS series; patch releases still come in. update-types did not
       # stop a grouped update from moving the range to 6.1, a version bound does.

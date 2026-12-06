@@ -459,7 +459,7 @@ Besides sign-ins, requests are limited per client address, per API account and p
 
 ## Development
 
-`requirements.txt` holds version ranges; `requirements.lock` pins exact versions with hashes and is what the image and CI install. After changing the ranges: `pip-compile --generate-hashes --strip-extras requirements.txt -o requirements.lock`.
+`requirements.txt` holds version ranges; `requirements.lock` pins exact versions with hashes and is what the image and CI install. After changing the ranges run `make lock`, which recomputes it on Python 3.11 in a container (needs Docker), and commit the result. CI fails when the two files disagree. Dependabot does not update `requirements.lock`, so on its pip pull requests run `make lock` on the PR branch and push.
 
 ```sh
 YOURINFRA_DEBUG=1 python manage.py test
