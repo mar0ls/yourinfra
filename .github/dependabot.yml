@@ -4,10 +4,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Stay on the 5.2 LTS series; patch releases still come in.
+      - dependency-name: django
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      pip:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Keep Python 3.11; digest updates of the same tag still come in.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
