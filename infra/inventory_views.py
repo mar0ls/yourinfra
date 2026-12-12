@@ -19,7 +19,7 @@ from . import agent
 from .attention import WARRANTY_SOON_DAYS, unconnected_ports
 from .duplicates import other_holders, shared_ips
 from .forms import DEVICE_FIELDS, AddressFormSet, DeviceForm, RackForm, edit_token, rack_token
-from .ipam import free_addresses, occupants_by_network
+from .ipam import free_addresses, occupants_by_network, reservation_ranges
 from .models import Address, Change, Device, Rack, Subnet
 from .rules import STATE_PRIORITY, free_rack_starts
 from .search import (clean_query, device_filter, exact_device_filter, exact_ip, full_ip, match_reason,
@@ -283,7 +283,8 @@ def free_networks(user):
     occupants = occupants_by_network(Address.objects.filter(ip__isnull=False).only('pk', 'ip'))
     offers = []
     for subnet in Subnet.objects.all():
-        free = free_addresses(subnet.network, occupants(subnet.network), FREE_CHOICES)
+        free = free_addresses(subnet.network, occupants(subnet.network), FREE_CHOICES,
+                              reservations=reservation_ranges(subnet.network, subnet.reservations))
         if free:
             offers.append({'subnet': subnet, 'free': free})
     return offers

@@ -22,7 +22,7 @@ from . import macvendor
 from .assistant import model_reply, vision_config
 from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
-from .ipam import free_addresses, occupants_by_network
+from .ipam import free_addresses, occupants_by_network, reservation_ranges
 from .models import Address, Device, Rack, Subnet
 from .rules import free_rack_starts
 from .search import clean_query, device_filter
@@ -193,8 +193,9 @@ def free_ips(user, args, seen=''):
         raise ToolError('This network is not recorded. Use list_networks.')
     count = min(max(int(args.get('count', 1) or 1), 1), 10)
     inside = occupants_by_network(Address.objects.filter(ip__isnull=False))
-    return {'network': cidr, 'unrecorded': free_addresses(subnet.network, inside(subnet.network), count),
-            'note': 'Unrecorded is not the same as unused: DHCP pools and undocumented hosts are unknown.'}
+    return {'network': cidr, 'unrecorded': free_addresses(subnet.network, inside(subnet.network), count,
+                                                    reservations=reservation_ranges(subnet.network, subnet.reservations)),
+            'note': 'Recorded IPs and configured reservations are skipped. Check for undocumented hosts and DHCP pools.'}
 
 
 def next_asset_id(user, args, seen=''):

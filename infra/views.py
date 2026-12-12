@@ -30,7 +30,7 @@ from .assistant import agent_config, vision_config, diagnostic_action, diagnosti
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
-from .ipam import free_addresses, occupants_by_network
+from .ipam import free_addresses, occupants_by_network, reservation_ranges
 from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
 from .rules import STATE_PRIORITY, free_rack_starts
@@ -270,9 +270,11 @@ def subnets(request):
     for subnet in Subnet.objects.select_related('vlan').all():
         occupied = occupants(subnet.network)
         total = subnet.network.num_addresses
+        suggested = free_addresses(subnet.network, occupied,
+                                   reservations=reservation_ranges(subnet.network, subnet.reservations))
         rows.append({'subnet': subnet, 'total': total, 'used': len(occupied),
                      'free': total - len(occupied), 'addresses': occupied,
-                     'first_free': next(iter(free_addresses(subnet.network, occupied)), None),
+                     'first_free': next(iter(suggested), None),
                      'percent': min(100, round(100 * len(occupied) / total, 1))})
     selected = request.GET.get('subnet', '')
     # A large inventory would make a very heavy page, so then only the chosen network is listed.

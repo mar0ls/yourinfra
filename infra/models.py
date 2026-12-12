@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
 
+from .ipam import reservation_ranges
 from .rules import health_state, intersects
 
 
@@ -221,6 +222,7 @@ class Subnet(models.Model):
     cidr = models.CharField('Network (CIDR)', max_length=43, unique=True)
     vlan = models.ForeignKey(Vlan, null=True, blank=True, on_delete=models.PROTECT, related_name='subnets')
     name = models.CharField('Name', max_length=80, blank=True)
+    reservations = models.TextField('Reserved addresses and ranges', max_length=4000, blank=True, default='')
 
     class Meta:
         ordering = ['cidr']
@@ -235,6 +237,10 @@ class Subnet(models.Model):
         except ValueError as exc:
             raise ValidationError({'cidr': f'Invalid CIDR network: {exc}'}) from exc
         self.cidr = str(network)
+        try:
+            reservation_ranges(network, self.reservations)
+        except ValueError as exc:
+            raise ValidationError({'reservations': str(exc)}) from exc
 
     def save(self, *args, **kwargs):
         self.full_clean()

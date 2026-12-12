@@ -251,15 +251,20 @@ def service_token(service):
 
 
 def subnet_token(subnet):
-    return hashlib.sha256(json.dumps([subnet.cidr, subnet.name, subnet.vlan_id]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([subnet.cidr, subnet.name, subnet.vlan_id, subnet.reservations]).encode()).hexdigest()
 
 
 class SubnetForm(forms.ModelForm):
     class Meta:
         model = Subnet
-        fields = ('cidr', 'name', 'vlan')
+        fields = ('cidr', 'name', 'vlan', 'reservations')
         labels = {'cidr': 'Network (CIDR)', 'name': 'Name', 'vlan': 'VLAN'}
-        help_texts = {'cidr': 'Network address and prefix length, e.g. 192.0.2.0/24 or 2001:db8::/64.'}
+        widgets = {'reservations': forms.Textarea(attrs={'rows': 4})}
+        help_texts = {
+            'cidr': 'Network address and prefix length, e.g. 192.0.2.0/24 or 2001:db8::/64.',
+            'reservations': 'One address or inclusive range per line, e.g. 192.0.2.1 or 192.0.2.20 - 192.0.2.99. '
+                            'Suggestions skip these addresses in this network.',
+        }
 
     def __init__(self, *args, can_view_vlan, **kwargs):
         super().__init__(*args, label_suffix='', **kwargs)

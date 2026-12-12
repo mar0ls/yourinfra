@@ -5,7 +5,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import SimpleTestCase, TestCase
 
-from infra.ipam import free_addresses
+from infra.agent import free_ips
+from infra.ipam import free_addresses, reservation_ranges
 from infra.models import Address, Device, NetworkPort, Subnet, Vlan
 
 
@@ -29,6 +30,13 @@ class FirstFreeAddress(SimpleTestCase):
     def test_ipv6_stays_ipv6_and_huge_networks_are_cheap(self):
         self.assertEqual(self.free('::/120'), ['::1'])
         self.assertEqual(self.free('2001:db8::/32', ['2001:db8::1']), ['2001:db8::2'])
+
+
+    def test_overlapping_intervals_skip_even_a_large_ipv6_reservation(self):
+        network = ip_network('2001:db8::/32')
+        ranges = reservation_ranges(network, '2001:db8::1 - 2001:db8:ffff::1\n2001:db8:ffff::1 - 2001:db8:ffff::3')
+        self.assertEqual(free_addresses(network, [], 2, reservations=ranges),
+                         ['2001:db8:ffff::4', '2001:db8:ffff::5'])
 
 
 ALL = ('view_device', 'add_device', 'add_address', 'view_subnet', 'add_subnet', 'change_subnet', 'delete_subnet',
@@ -105,6 +113,37 @@ class Networks(Base):
         self.client.post(url, {'cidr': subnet.cidr, 'name': 'Renamed', 'vlan': '', 'state': page.context['state']})
         subnet.refresh_from_db()
         self.assertEqual((subnet.name, subnet.vlan_id), ('Renamed', 10))
+
+
+    def test_reservations_control_suggestions_in_network_device_form_and_agent(self):
+        response = self.add('192.0.2.0/28', reservations='192.0.2.1\n192.0.2.2 - 192.0.2.5\n192.0.2.4 - 192.0.2.7')
+        self.assertEqual(response.status_code, 302)
+        Device.objects.create(asset_id='TEST', name='Recorded').addresses.create(ip='192.0.2.8')
+        self.assertEqual(self.client.get('/ipam/').context['rows'][0]['first_free'], '192.0.2.9')
+        self.assertContains(self.client.get('/devices/add/'), '192.0.2.9')
+        self.assertNotContains(self.client.get('/devices/add/'), '192.0.2.7')
+        self.assertEqual(free_ips(self.user, {'network': '192.0.2.0/28', 'count': 2})['unrecorded'],
+                         ['192.0.2.9', '192.0.2.10'])
+
+    def test_reservation_ranges_must_belong_to_the_network_and_be_ordered(self):
+        for value, error in (('192.0.2.9 - 192.0.2.2', 'put the lower address first'),
+                             ('192.0.3.1', 'both endpoints must be in'),
+                             ('2001:db8::1', 'both endpoints must be in'),
+                             ('typo', 'enter an IP address')):
+            with self.subTest(value=value):
+                self.assertContains(self.add('192.0.2.0/24', reservations=value), error, status_code=400)
+        self.assertFalse(Subnet.objects.exists())
+
+    def test_a_concurrent_reservation_edit_invalidates_the_form(self):
+        subnet = Subnet.objects.create(cidr='192.0.2.0/24')
+        url = f'/ipam/networks/{subnet.pk}/edit/'
+        state = self.state(url)
+        subnet.reservations = '192.0.2.1'
+        subnet.save()
+        self.assertEqual(self.client.post(url, {'state': state, 'cidr': subnet.cidr,
+                                                'reservations': '192.0.2.5'}).status_code, 409)
+        subnet.refresh_from_db()
+        self.assertEqual(subnet.reservations, '192.0.2.1')
 
 
 class Vlans(Base):

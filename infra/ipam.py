@@ -22,23 +22,46 @@ def occupants_by_network(addresses):
     return inside
 
 
-def free_addresses(network, occupants, count=1):
-    """The lowest host addresses that none of the occupants uses.
+def reservation_ranges(network, text):
+    """Parse inclusive IP ranges, or single IPs, within this network."""
+    ranges = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        first, separator, last = line.strip().partition('-')
+        try:
+            lower = ip_address(first.strip())
+            upper = ip_address(last.strip()) if separator else lower
+        except ValueError as exc:
+            raise ValueError(f'Line {line_number}: enter an IP address or an inclusive IP range.') from exc
+        if getattr(lower, 'scope_id', None) or getattr(upper, 'scope_id', None):
+            raise ValueError(f'Line {line_number}: omit the IPv6 scope identifier.')
+        if lower not in network or upper not in network:
+            raise ValueError(f'Line {line_number}: both endpoints must be in {network}.')
+        if lower > upper:
+            raise ValueError(f'Line {line_number}: put the lower address first.')
+        ranges.append((int(lower), int(upper)))
+    return sorted(ranges)
 
-    "Free" only means unrecorded: a DHCP pool or an undocumented host may hold it.
-    The cost grows with the recorded addresses, not with the size of the network.
-    """
+
+def free_addresses(network, occupants, count=1, *, reservations=()):
+    """Return candidate host addresses, skipping recorded IPs and reserved intervals."""
     first, last = int(network.network_address), int(network.broadcast_address)
     if network.prefixlen < network.max_prefixlen - 1:
         first += 1  # network address (IPv4) or subnet-router anycast (IPv6)
         if network.version == 4:
             last -= 1  # broadcast
-    used = {int(ip_address(address.ip)) for address in occupants}
+    recorded = {int(ip_address(address.ip)) for address in occupants}
+    exclusions = iter(sorted([*reservations, *((value, value) for value in recorded)]))
+    blocked = next(exclusions, None)
     make = type(network.network_address)  # ip_address() would read a small IPv6 number as IPv4
     found = []
     candidate = first
     while candidate <= last and len(found) < count:
-        if candidate not in used:
+        if blocked and blocked[0] <= candidate:
+            candidate = max(candidate, blocked[1] + 1)
+            blocked = next(exclusions, None)
+        else:
             found.append(str(make(candidate)))
-        candidate += 1
+            candidate += 1
     return found
