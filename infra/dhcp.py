@@ -116,11 +116,11 @@ def plan_lease(lease, matches, holders, trust_hostnames, hostname_matches):
     if len(matches) > 1:
         return {**lease, 'status': 'conflict', 'reason': 'the MAC is recorded on multiple address records'}
     existing = matches[0] if matches else None
-    holder = min((address for address in holders if address != existing),
-                 key=lambda address: address.pk, default=None)
-    if holder:
+    other_holders = sorted((address for address in holders if address != existing), key=lambda address: address.pk)
+    if other_holders:
         return {**lease, 'status': 'conflict', 'address': existing,
-                'reason': f'the IP is already recorded on {holder.device}'}
+                'holders': [address.device for address in other_holders],
+                'reason': f'the IP is already recorded on {other_holders[0].device}'}
     if existing:
         return {**lease, 'status': 'unchanged' if existing.ip == ip else 'update', 'address': existing}
     hostname = lease['hostname']

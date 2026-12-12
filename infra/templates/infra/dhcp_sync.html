@@ -24,7 +24,10 @@
       <tr>
         <td class="primary-cell">
           {% if row.status == 'update' %}<span class="tag tag-accent">Update · matched by MAC</span>
-          {% elif row.status == 'conflict' %}<span class="tag tag-warning">Conflict · skipped</span> {{ row.reason }}
+          {% elif row.status == 'conflict' %}<span class="tag tag-warning">Conflict · skipped</span>
+            {% if row.holders %}IP already recorded on
+              {% for holder in row.holders %}<a href="{% url 'device' holder.id %}">{{ holder.label }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+            {% else %}{{ row.reason }}{% endif %}
           {% elif row.status == 'expired' %}<span class="tag">Expired · skipped</span>
           {% elif row.status == 'duplicate' %}<span class="tag">Duplicate row · skipped</span>
           {% elif row.status == 'unchanged' %}<span class="tag">Unchanged</span>

@@ -15,7 +15,7 @@ from .dhcp import apply_plan, build_plan, parse_leases
 MAX_BYTES = 256 * 1024
 MAX_ROWS = 1000
 PREVIEW_TTL = 600
-PREVIEW_KEY = 'dhcp_preview_v2'
+PREVIEW_KEY = 'dhcp_preview_v3'
 PREVIEW_SALT = 'infra.dhcp'
 
 
@@ -32,6 +32,7 @@ def review_rows(plan):
             'address_id': address.pk if address else None,
             'old_ip': address.ip if address else None,
             'role': address.role if address else '',
+            'holders': [{'id': holder.pk, 'label': str(holder)} for holder in item.get('holders', [])],
         })
     return rows
 
@@ -72,7 +73,8 @@ def dhcp_sync(request):
             rows = review_rows(build_plan(leases))
             counts = dict(Counter(row['status'] for row in rows))
             unknown = counts.get('untrusted', 0) + counts.get('unmatched', 0)
-            context.update(rows=rows, counts=counts, unknown_count=unknown)
+            displayed = sorted(rows, key=lambda row: row['status'] != 'conflict')
+            context.update(rows=displayed, counts=counts, unknown_count=unknown)
             if counts.get('update'):
                 nonce = secrets.token_urlsafe(24)
                 request.session[PREVIEW_KEY] = {'nonce': nonce, 'leases': leases, 'rows': rows}

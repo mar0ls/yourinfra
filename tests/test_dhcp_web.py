@@ -81,6 +81,17 @@ class DhcpWeb(TestCase):
         self.assertContains(response, 'MAC is recorded on multiple address records')
         self.assertNotContains(response, 'name="approval"')
 
+    def test_conflicts_appear_first_with_links_to_every_ip_holder(self):
+        for index in (2, 3):
+            holder = Device.objects.create(asset_id=f'LAB-0{index}', name=f'Existing holder {index}')
+            Address.objects.create(device=holder, ip='192.0.2.30')
+        preview = self.preview(self.lease + b'0 aa:bb:cc:dd:ee:09 192.0.2.30 * *\n')
+        conflict, update = preview.context['rows']
+        self.assertEqual((conflict['status'], update['status']), ('conflict', 'update'))
+        for device in Device.objects.exclude(pk=self.device.pk):
+            self.assertContains(preview, f'href="{reverse("device", args=[device.pk])}"')
+        self.assertEqual(self.client.post(self.url, {'approval': preview.context['approval']}).status_code, 302)
+
     def test_expired_preview_cannot_write(self):
         with patch('django.core.signing.time.time', return_value=1000):
             approval = self.preview().context['approval']
