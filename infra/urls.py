@@ -4,7 +4,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import accounts_views, api_views, audit_views, device_parts_views as parts, export_views, inventory_views
-from . import removal_views, token_views
+from . import dhcp_views, removal_views, token_views
 from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView, login_code, two_factor_settings
 from .health import healthz
@@ -43,6 +43,7 @@ urlpatterns = [
     path('devices/<int:pk>/services/<int:service_pk>/', parts.service_edit, name='service_edit'),
     path('devices/<int:pk>/services/<int:service_pk>/delete/', parts.service_delete, name='service_delete'),
     path('ipam/', views.subnets, name='subnets'),
+    path('ipam/dhcp/', dhcp_views.dhcp_sync, name='dhcp_sync'),
     path('ipam/networks/add/', networks.subnet_create, name='subnet_add'),
     path('ipam/networks/<int:pk>/edit/', networks.subnet_edit, name='subnet_edit'),
     path('ipam/networks/<int:pk>/delete/', networks.subnet_delete, name='subnet_delete'),

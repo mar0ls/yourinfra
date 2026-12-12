@@ -255,6 +255,10 @@ Columns `asset_a,port_a,asset_b,port_b`. An unknown asset ID or a port already u
 
 ### DHCP leases (dnsmasq)
 
+Open **DHCP sync** in the application and upload a UTF-8 dnsmasq lease file (up to 256 KiB and 1,000 leases). The preview shows each lease beside the current IP, with a link to the matched device. Approval updates existing addresses matched by MAC and skips expired leases, conflicting rows and unknown MACs. You need permission to view devices and change addresses. Previews expire after 10 minutes and must be repeated if the results change. Approved updates are recorded on the device timeline and in the audit log.
+
+Both the web upload and the command expect Unix expiry timestamps in seconds, with `0` for an infinite lease. Files from dnsmasq builds that store lease durations (`HAVE_BROKEN_RTC`) are unsupported. When active rows disagree on the IP for a MAC or on the MAC for an IP, all conflicting rows are skipped.
+
 ```sh
 python manage.py sync_dhcp_leases /var/lib/misc/dnsmasq.leases [--apply]
 ```

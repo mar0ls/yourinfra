@@ -1,0 +1,51 @@
+{% extends 'infra/base.html' %}
+{% block title %}DHCP sync · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>DHCP sync</h1><p class="subtitle">Review IP changes from a dnsmasq lease file before saving them.</p></div></div>
+{% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+<section class="panel" aria-labelledby="dhcp-upload">
+  <div class="panel-head"><h2 id="dhcp-upload">Upload lease file</h2></div>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <label for="leases">dnsmasq lease file</label>
+    <input type="file" id="leases" name="leases" required aria-describedby="lease-help">
+    <p class="muted" id="lease-help">UTF-8, up to 256 KiB and 1,000 leases. Updates match an existing MAC address. Use a file with Unix expiry timestamps (0 for infinite leases). Hostnames are shown for review.</p>
+    <button class="button{% if not rows %} primary{% endif %}">Preview leases</button>
+  </form>
+</section>
+{% if rows %}
+<section class="panel" aria-labelledby="dhcp-review">
+  <div class="panel-head"><h2 id="dhcp-review">Review leases</h2></div>
+  <p>Updates: {{ counts.update|default:0 }} · Conflicts: {{ counts.conflict|default:0 }} · Unknown MACs: {{ unknown_count }} · Expired: {{ counts.expired|default:0 }} · Duplicate rows: {{ counts.duplicate|default:0 }} · Unchanged: {{ counts.unchanged|default:0 }}</p>
+  <table class="data cards">
+    <thead><tr><th scope="col">Result</th><th scope="col">Device</th><th scope="col">MAC and hostname</th><th scope="col">Current IP</th><th scope="col">Lease IP</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="primary-cell">
+          {% if row.status == 'update' %}<span class="tag tag-accent">Update · matched by MAC</span>
+          {% elif row.status == 'conflict' %}<span class="tag tag-warning">Conflict · skipped</span> {{ row.reason }}
+          {% elif row.status == 'expired' %}<span class="tag">Expired · skipped</span>
+          {% elif row.status == 'duplicate' %}<span class="tag">Duplicate row · skipped</span>
+          {% elif row.status == 'unchanged' %}<span class="tag">Unchanged</span>
+          {% else %}<span class="tag">Unknown MAC · skipped</span>{% endif %}
+        </td>
+        <td data-label="Device">{% if row.device_id %}<a href="{% url 'device' row.device_id %}">{{ row.device }}</a>{% if row.status == 'untrusted' %} (hostname only){% endif %}{% else %}—{% endif %}</td>
+        <td data-label="MAC and hostname"><code>{{ row.mac }}</code>{% if row.hostname %} <bdi>{{ row.hostname }}</bdi>{% endif %}</td>
+        <td data-label="Current IP"><code>{{ row.old_ip|default:'—' }}</code></td>
+        <td data-label="Lease IP"><code>{{ row.ip }}</code></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if approval %}
+  <p>Approval saves only the rows marked Update. The preview expires after 10 minutes.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="approval" value="{{ approval }}">
+    <button class="button primary">Apply {{ counts.update }} IP update{{ counts.update|pluralize }}</button>
+  </form>
+  {% else %}<p>No IP updates to apply.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

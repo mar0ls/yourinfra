@@ -35,6 +35,7 @@
       <p class="nav-heading">Tools</p>
       <ul>
         {% if perms.infra.view_device %}<li><a href="{% url 'assistant' %}"{% if current == 'assistant' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='chat' %}Assistant</a></li>{% endif %}
+        {% if perms.infra.view_device and perms.infra.change_address %}<li><a href="{% url 'dhcp_sync' %}"{% if current == 'dhcp_sync' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='upload' %}DHCP sync</a></li>{% endif %}
         {% if perms.infra.add_device and perms.infra.add_address %}<li><a href="{% url 'import_csv' %}"{% if current == 'import_csv' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='upload' %}CSV import</a></li>{% endif %}
         {% if perms.infra.view_device %}<li><a href="{% url 'export' %}"{% if current == 'export' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='download' %}Export</a></li>{% endif %}
         {% if perms.auth.view_user %}<li><a href="{% url 'accounts' %}"{% if current in 'accounts account_add account_edit account_delete' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='people' %}Accounts</a></li>{% endif %}
