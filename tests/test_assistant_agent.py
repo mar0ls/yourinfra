@@ -53,7 +53,7 @@ class AssistantAgent(TestCase):
                  management_url='https://192.0.2.15', ip='192.0.2.15', mac='AA-BB-CC-00-11-22', role='idrac'),
             finish('I prepared SRV-02 in rack A at U3.'),
         ]
-        response = self.ask('Add this 2U box to rack A: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15 aa-bb-cc-00-11-22')
+        response = self.ask('Add this 2U box to rack A: Dell PowerEdge R740, Service Tag 7XK2J93, iDRAC 192.0.2.15 aa-bb-cc-00-11-22')
         self.assertContains(response, 'New device SRV-02 (Backup server)')
         self.assertContains(response, 'PowerEdge R740')
         self.assertContains(response, 'I prepared SRV-02')
@@ -430,6 +430,58 @@ class AgentPhotos(TestCase):
         self.assertIn('S/N 7XK2J93', str(wire.call_args_list[1]))
         self.assertContains(response, 'Read from the photo')
         self.assertContains(response, 'New device SRV-02 (Server)')
+
+    def test_label_fixtures_show_evidence_and_skip_ambiguous_values(self, wire):
+        for transcription, proposed, rejected in (
+            ('Model: PowerEdge R740\nS/N: 7XK2J93\nMAC: 4c:d9:8f:00:11:22',
+             {'model': 'PowerEdge R740', 'serial': '7XK2J93', 'mac': '4c:d9:8f:00:11:22'}, ''),
+            ('Model: PowerEdge R740\nS/N: 7XK2J9?', {'serial': '7XK2J9'}, 'serial'),
+            ('S/N: 7XK2J93\nS/N: 7XK2J98', {'serial': '7XK2J93'}, 'serial'),
+            ('MAC: 4c:d9:8f:00:11:22\nMAC: 4c:d9:8f:00:11:33', {'mac': '4c:d9:8f:00:11:22'}, 'mac'),
+        ):
+            with self.subTest(transcription=transcription):
+                kwargs = {'asset_id': 'SRV-02', 'name': 'Server'}
+                wire.side_effect = [
+                    {'message': {'content': json.dumps({'text': transcription})}, 'done_reason': 'stop'},
+                    step('propose_device', **kwargs, **proposed),
+                    *([step('propose_device', **kwargs)] if rejected else []),
+                    finish('Ready.'), finish('Ready.'),
+                ]
+                response = self.send(question='Add this as SRV-02')
+                draft, = response.context['agent_result']['proposals']
+                if rejected:
+                    self.assertIn(f'unclear or conflicting {rejected}', sent(wire))
+                    self.assertContains(response, 'Check the photo for unclear or conflicting values')
+                    self.assertEqual(draft['evidence'], [])
+                else:
+                    self.assertContains(response, 'Sources for hardware identifiers')
+                    self.assertEqual([item[3] for item in draft['evidence']],
+                                     ['Model: PowerEdge R740', 'S/N: 7XK2J93', 'MAC: 4c:d9:8f:00:11:22'])
+                self.assertEqual(Device.objects.count(), 0)
+                wire.reset_mock()
+
+    def test_partial_model_uses_the_full_labeled_value_in_pasted_inventory(self, wire):
+        wire.side_effect = [
+            step('propose_device', asset_id='SRV-02', name='Server', model='R740'),
+            finish('Ready.'),
+        ]
+        response = self.client.post('/assistant/', {'question': 'Add SRV-02.\nProduct Name: PowerEdge R740'})
+        draft, = response.context['agent_result']['proposals']
+        self.assertIn(('Model', 'PowerEdge R740'), draft['lines'])
+        self.assertEqual(draft['evidence'][0][3], 'Product Name: PowerEdge R740')
+
+    def test_model_missing_from_pasted_inventory_is_left_blank(self, wire):
+        kwargs = {'asset_id': 'SRV-02', 'name': 'Server'}
+        wire.side_effect = [
+            step('propose_device', **kwargs, model='PowerEdge R740', serial='7XK2J93'),
+            step('propose_device', **kwargs, serial='7XK2J93'),
+            finish('Ready.'),
+        ]
+        response = self.client.post('/assistant/', {'question': 'Add SRV-02.\nSerial Number: 7XK2J93'})
+        draft, = response.context['agent_result']['proposals']
+        self.assertIn('copy it from the supplied text', sent(wire))
+        self.assertEqual([item[3] for item in draft['evidence']], ['Serial Number: 7XK2J93'])
+        self.assertNotIn('Model', [label for label, _ in draft['lines']])
 
     def test_a_reply_in_a_code_block_is_read(self, wire):
         fenced = '```json\n' + json.dumps({'text': 'S/N 7XK2J93'}) + '\n```'

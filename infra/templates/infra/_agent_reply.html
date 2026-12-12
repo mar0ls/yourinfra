@@ -1,6 +1,7 @@
 <section class="panel agent-reply" aria-labelledby="agent-reply-title">
   <h2 id="agent-reply-title">Assistant</h2>
-  {% if agent_result.photo_text %}<details class="agent-steps" open><summary>Read from the photo</summary><pre class="photo-text">{{ agent_result.photo_text }}</pre></details>{% endif %}
+  {% if agent_result.photo_text %}<details class="agent-steps" open><summary>Read from the photo · compare with the original</summary><pre class="photo-text">{{ agent_result.photo_text }}</pre></details>{% endif %}
+  {% if agent_result.unclear_photo_fields %}<p class="alert alert-warning" role="status">Check the photo for unclear or conflicting values for {{ agent_result.unclear_photo_fields|join:", " }}. Type the verified value or leave it blank.</p>{% endif %}
   {% if agent_result.vendors %}<details class="agent-steps"><summary>MAC vendors looked up online ({{ agent_result.vendors|length }})</summary>
     <ul>{% for item in agent_result.vendors %}<li><code>{{ item.mac }}</code> {{ item.vendor }} <span class="muted">({{ item.note }})</span></li>{% endfor %}</ul></details>{% endif %}
   {% if agent_result.summary %}<p class="agent-summary">{{ agent_result.summary|linebreaksbr }}</p>{% endif %}
@@ -14,6 +15,10 @@
   <article class="proposal-card" aria-label="{{ proposal.title }}">
     <h3>{{ proposal.title }}</h3>
     <dl>{% for label, value in proposal.lines %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+    {% if proposal.evidence %}<details class="agent-steps" open><summary>Sources for hardware identifiers</summary>
+      <dl>{% for asset_id, label, origin, excerpt in proposal.evidence %}<div><dt>{{ asset_id }} · {{ label }}</dt>
+        <dd><span class="muted">{{ origin }}</span> <code>{{ excerpt }}</code></dd></div>{% endfor %}</dl>
+    </details>{% endif %}
     {% if proposal.kept %}<p class="muted">Stored with a different value and left as it is: {{ proposal.kept|join:", " }}.</p>{% endif %}
     {% if proposal.kind == 'move' %}
     <form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ proposal.approval }}"><button class="button primary">Save move</button></form>

@@ -44,6 +44,13 @@ ASSET_PREFIX = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,19}')
 MAC_TEXT = re.compile(r'(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}(?![0-9a-f])')
 # Values a model could make up; each must appear in the person's text or in a tool result.
 GROUNDED = ('serial', 'service_tag', 'ip', 'mac')
+PHOTO_LABELS = {
+    'model': r'product name|model(?: no\.?)?',
+    'serial': r'serial(?: number)?|s/n|sn',
+    'service_tag': r'service tag',
+    'mac': r'mac(?: address| addr\.?)?',
+}
+EVIDENCE_FIELDS = ('model', 'serial', 'service_tag', 'mac')
 # A finish that claims a proposal the turn did not make, in the languages the prompt is likely to be answered in.
 CLAIMED_PROPOSAL = re.compile(r'propos|zapropon|przygotow|dodał|added|saved|zapisa', re.I)
 IPV4_TEXT = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
@@ -56,9 +63,11 @@ class ToolError(Exception):
 class Seen(str):
     """Everything the model was given in this question; `person` is the part the person wrote."""
 
-    def __new__(cls, text, person):
+    def __new__(cls, text, person, *, photo_text='', written=''):
         seen = super().__new__(cls, text)
         seen.person = person
+        seen.photo_text = photo_text
+        seen.written = written
         return seen
 
 
@@ -104,6 +113,51 @@ def grounded(key, value, seen):
         return value.casefold() in text
     # A whole word, so that "5" does not count as found inside 192.0.2.5 or 4c:5e.
     return re.search(rf'(?<!\w)(?<!\w[.:-]){re.escape(value.casefold())}(?!\w|[.:-]\w)', text) is not None
+
+
+def labeled_readings(text, key):
+    """Recognize common explicit labels in inventory text or a transcription."""
+    label = PHOTO_LABELS[key]
+    return re.findall(rf'^[ \t]*(?:{label})(?:[ \t]*[:=][ \t]*|[ \t]+)([^\r\n]*)',
+                      text, re.IGNORECASE | re.MULTILINE)
+
+
+def comparable_reading(key, value):
+    if key == 'mac' and '?' not in value:
+        return re.sub(r'[\s:.-]', '', value.casefold())
+    return value.strip().casefold()
+
+
+def unclear_photo_fields(text):
+    fields = []
+    for key in EVIDENCE_FIELDS:
+        values = {comparable_reading(key, entry) for entry in labeled_readings(text, key)}
+        if len(values) > 1 or any(not value or '?' in value for value in values):
+            fields.append(FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()))
+    return fields
+
+
+def proposal_evidence(plan, seen):
+    evidence = []
+    person = getattr(seen, 'person', seen)
+    for item in plan:
+        if item['action'] == 'skip':
+            continue
+        proposed = {**item['fields'], 'mac': item['mac']}
+        for key in EVIDENCE_FIELDS:
+            value = proposed.get(key)
+            if not value:
+                continue
+            line = next((line.strip() for line in person.splitlines() if grounded(key, value, line)), '')
+            origin = 'Your input or photo transcription'
+            if not line:
+                origin = 'Inventory lookup'
+                line = value
+            elif len(line) > 240:
+                line = value
+            evidence.append((item['asset_id'], FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()),
+                             origin, line))
+    return evidence
 
 
 def addresses_in(text):
@@ -246,6 +300,31 @@ def prepare_row(args, seen, ignored):
     if not existing and row.get('asset_id') and not grounded('asset_id', row['asset_id'], seen) \
             and not continues_issued(row['asset_id'], seen):
         made_up.insert(0, 'asset_id (use the one the person gave or call next_asset_id)')
+    person = getattr(seen, 'person', seen)
+    photo_text = getattr(seen, 'photo_text', '')
+    written = getattr(seen, 'written', '')
+    if row.get('model'):
+        model = row['model']
+        # A partial model name can be expanded from one explicitly labeled value.
+        # With multiple possible source values, require an exact choice.
+        typed_models = {value.strip() for value in labeled_readings(written, 'model') if value.strip()}
+        exact = [value for value in sorted(typed_models) if value.casefold() == model.casefold()]
+        matches = [value for value in sorted(typed_models) if '?' not in value and grounded('model', model, value)]
+        if exact and '?' not in model:
+            row['model'] = exact[0]
+        elif len(matches) == 1:
+            row['model'] = matches[0]
+        elif not grounded('model', model, person) or (typed_models and not photo_text):
+            made_up.append('model (copy it from the supplied text)')
+    if photo_text:
+        for key in EVIDENCE_FIELDS:
+            value = row.get(key)
+            if not value or grounded(key, value, written):
+                continue
+            readings = {comparable_reading(key, entry) for entry in labeled_readings(photo_text, key)}
+            if readings and readings != {comparable_reading(key, value)}:
+                raise ToolError(f'The photo has an unclear or conflicting {key}. '
+                                'Leave it blank or ask the person to confirm the exact value.')
     height = row.get('height_u', '1')
     if height != '1' and not re.search(rf'(?<!\d){re.escape(height)}\s?(?:u|ru|he)\b', seen, re.I):
         made_up.append(f'height_u (the text does not say {height}U)')
@@ -298,7 +377,7 @@ def recorded_elsewhere(row):
     return address
 
 
-def device_card(user, rows, ignored, recorded=()):
+def device_card(user, rows, ignored, seen, recorded=()):
     try:
         plan = plan_csv(rows)
     except ValueError as exc:
@@ -316,6 +395,7 @@ def device_card(user, rows, ignored, recorded=()):
     used = ' '.join([*(str(value) for row in rows for value in row.values()), *recorded])
     shared = [f'{item["asset_id"]}: {", ".join(item["shared_with"])}' for item in plan if item['shared_with']]
     kept = [f'{item["asset_id"]}: {", ".join(item["kept"])}' for item in plan if item['kept']]
+    evidence = proposal_evidence(changes, seen)
     if len(plan) == 1:
         item = plan[0]
         lines = [(FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()), value) for key, value in item['shown']]
@@ -325,7 +405,7 @@ def device_card(user, rows, ignored, recorded=()):
         title = f'New device {item["asset_id"]} ({item["name"]})' if create else f'Fill in {item["asset_id"]} ({item["name"]})'
         return {'ignored': ignored, 'already_recorded': list(recorded), 'proposal': {
             'used': used, 'kind': 'device', 'payload': {'rows': rows, 'plan': plan}, 'title': title, 'lines': lines,
-            'kept': item['kept'], 'shared_with': item['shared_with'],
+            'kept': item['kept'], 'shared_with': item['shared_with'], 'evidence': evidence,
             'target': item['pk'] or item['asset_id'].casefold(), 'update': not create, 'single': True}}
     created = sum(item['action'] == 'create' for item in plan)
     lines = []
@@ -337,12 +417,12 @@ def device_card(user, rows, ignored, recorded=()):
     return {'ignored': ignored, 'already_recorded': list(recorded), 'proposal': {
         'used': used, 'kind': 'device', 'payload': {'rows': rows, 'plan': plan},
         'title': f'{len(changes)} devices: {created} new, {len(changes) - created} filled in',
-        'lines': lines, 'kept': kept, 'shared_with': shared, 'target': 'batch', 'update': False, 'single': False}}
+        'lines': lines, 'evidence': evidence, 'kept': kept, 'shared_with': shared, 'target': 'batch', 'update': False, 'single': False}}
 
 
 def propose_device(user, args, seen=''):
     ignored = []
-    return device_card(user, [prepare_row(args, seen, ignored)], ignored)
+    return device_card(user, [prepare_row(args, seen, ignored)], ignored, seen)
 
 
 def propose_devices(user, args, seen=''):
@@ -365,7 +445,7 @@ def propose_devices(user, args, seen=''):
         raise ToolError(' '.join(problems[:5]) + (f' And {len(problems) - 5} more.' if len(problems) > 5 else ''))
     if not rows:
         return {'result': 'Every address is already recorded; nothing to propose.', 'already_recorded': recorded}
-    return device_card(user, rows, ignored, recorded)
+    return device_card(user, rows, ignored, seen, recorded)
 
 
 def propose_ports(user, args, seen=''):
@@ -569,18 +649,20 @@ def history_messages(thread):
     return messages
 
 
-def run(config, user, question, thread=(), online=False):
+def run(config, user, question, thread=(), online=False, *, photo_text='', written=''):
     tools = available_tools(user)
     system = PROMPT.replace('{tools}', '\n'.join(f'- {name}: {tool[2]}' for name, tool in tools.items()))
     messages = [*history_messages(thread), {'role': 'user', 'content': question}]
     seen = [message['content'] for message in messages if message['role'] == 'user']
     person = list(seen)
+    written = written or (question if not photo_text else '')
     vendors = mac_vendors(question) if online else []
     if vendors:
         looked_up = 'MAC vendors looked up online by the person\'s choice: ' + json.dumps(vendors)
         messages[-1] = {'role': 'user', 'content': f'{question}\n\n{looked_up}'}
         seen.append(looked_up)
-    result = {'summary': '', 'steps': [], 'proposals': [], 'stopped': ''}
+    result = {'summary': '', 'steps': [], 'proposals': [], 'stopped': '',
+              'unclear_photo_fields': unclear_photo_fields(photo_text)}
     deadline = time.monotonic() + TIME_LIMIT
     repeats, malformed, nudged = Counter(), 0, set()
     failed = {}  # propose_* tools whose last call was refused
@@ -641,7 +723,7 @@ def run(config, user, question, thread=(), online=False):
         try:
             if tool is None:
                 raise ToolError(f'Unknown or unavailable tool "{name}". Available: {", ".join(tools)}.')
-            observation = tool[1](user, args, Seen('\n'.join(seen), '\n'.join(person)))
+            observation = tool[1](user, args, Seen('\n'.join(seen), '\n'.join(person), photo_text=photo_text, written=written))
         except ToolError as exc:
             observation = {'error': str(exc)}
         except (TypeError, ValueError):

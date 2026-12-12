@@ -434,7 +434,7 @@ def assistant(request):
                 asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
                 online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
                 result = agent.run(agent_model, request.user, asked, request.session.get(ASSISTANT_THREAD_SESSION_KEY, []),
-                                   online=online)
+                                   online=online, photo_text=text, written=question)
                 result['photo_text'] = text
                 agent.keep_cards(request.session, result['proposals'])
                 context.update(agent_result=result, question='')
