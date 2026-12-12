@@ -24,7 +24,7 @@ from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
 from .ipam import free_addresses, occupants_by_network
 from .models import Address, Device, Rack, Subnet
-from .rules import intersects
+from .rules import free_rack_starts
 from .search import clean_query, device_filter
 
 PROMPT_VERSION = 'agent-v1'
@@ -171,8 +171,7 @@ def free_units(user, args, seen=''):
     if face not in ('front', 'rear', 'both') or not 1 <= height <= rack.units:
         raise ToolError(f'height is 1 to {rack.units}; face is front, rear or both.')
     taken = list(rack.device_set.values_list('start_u', 'height_u', 'face'))
-    starts = [start for start in range(1, rack.units - height + 2)
-              if not any(intersects(start, height, face, *other) for other in taken)]
+    starts = free_rack_starts(rack.units, height, face, taken)
     return {'rack': f'#{rack.pk}', 'name': str(rack), 'height': height, 'face': face,
             'free_start_units': starts[:40], 'more': len(starts) > 40}
 

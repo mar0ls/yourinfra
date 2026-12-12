@@ -2,6 +2,7 @@
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
@@ -20,7 +21,7 @@ from .duplicates import other_holders, shared_ips
 from .forms import DEVICE_FIELDS, AddressFormSet, DeviceForm, RackForm, edit_token, rack_token
 from .ipam import free_addresses, occupants_by_network
 from .models import Address, Change, Device, Rack, Subnet
-from .rules import STATE_PRIORITY
+from .rules import STATE_PRIORITY, free_rack_starts
 from .search import (clean_query, device_filter, exact_device_filter, exact_ip, full_ip, match_reason,
                      starts_with_ip)
 
@@ -302,7 +303,7 @@ def device_editor(request, pk):
     proposed = proposed_row(request, pk) if data is None else None
     if data is None:
         # The rack view links here with the clicked position filled in, also to move a device.
-        initial = {name: request.GET[name] for name in ('rack', 'start_u', 'face') if name in request.GET}
+        initial = {name: request.GET[name] for name in ('rack', 'start_u', 'height_u', 'face') if name in request.GET}
         if proposed:
             initial.update(proposed['fields'])
     try:
@@ -383,14 +384,36 @@ def rack_usage(rack):
             'devices': len(rack.device_set.all())}
 
 
+class RackFitForm(forms.Form):
+    height = forms.IntegerField(label='Height (U)', min_value=1, max_value=32767, initial=2)
+    face = forms.ChoiceField(choices=[('both', 'Both'), ('front', 'Front'), ('rear', 'Rear')])
+    location = forms.CharField(max_length=160, required=False)
+
+
 @login_required
 @permission_required('infra.view_rack', raise_exception=True)
 @require_safe
 def rack_list(request):
     show_devices = request.user.has_perm('infra.view_device')
     racks = Rack.objects.prefetch_related('device_set') if show_devices else Rack.objects.all()
-    rows = [{'rack': rack, 'usage': rack_usage(rack) if show_devices else None} for rack in racks]
-    return render(request, 'infra/rack_list.html', {'rows': rows})
+    fit_form = RackFitForm(request.GET if 'height' in request.GET else None) if show_devices else None
+    fit = fit_form.cleaned_data if fit_form is not None and fit_form.is_valid() else None
+    if fit and fit['location']:
+        racks = racks.filter(location__icontains=fit['location'])
+    rows = []
+    for rack in racks:
+        placements = []
+        if fit:
+            starts = free_rack_starts(rack.units, fit['height'], fit['face'], (
+                (device.start_u, device.height_u, device.face) for device in rack.device_set.all()
+            ))
+            if not starts:
+                continue
+            placements = [(unit, urlencode({'rack': rack.pk, 'start_u': unit, 'height_u': fit['height'],
+                                             'face': fit['face']})) for unit in starts[:10]]
+        rows.append({'rack': rack, 'usage': rack_usage(rack) if show_devices else None,
+                     'placements': placements, 'more_placements': len(starts) - len(placements) if fit else 0})
+    return render(request, 'infra/rack_list.html', {'rows': rows, 'fit_form': fit_form, 'fit': fit})
 
 
 @login_required

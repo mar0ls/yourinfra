@@ -33,7 +33,7 @@ from .importer import apply_csv, parse_csv, plan_csv
 from .ipam import free_addresses, occupants_by_network
 from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
-from .rules import STATE_PRIORITY
+from .rules import STATE_PRIORITY, free_rack_starts
 
 SERVICE_LIMIT = 100
 ATTENTION_LIMIT = 6
@@ -347,17 +347,13 @@ def placing_device(request):
 
 def mark_places(rack, rows, device):
     """Mark the units where the device fits, counting its height, without the space it holds now."""
-    taken = {'front': set(), 'rear': set()}
-    for other in rack.device_set.all():
-        if other.pk != device.pk and other.start_u is not None:
-            for face in ('front', 'rear') if other.face == 'both' else (other.face,):
-                taken[face].update(range(other.start_u, other.start_u + other.height_u))
-    faces = ('front', 'rear') if device.face == 'both' else (device.face,)
+    starts = set(free_rack_starts(rack.units, device.height_u, device.face, (
+        (other.start_u, other.height_u, other.face) for other in rack.device_set.all() if other.pk != device.pk
+    )))
+    face = 'front' if device.face == 'both' else device.face
     for row in rows:
-        span = range(row['unit'], row['unit'] + device.height_u)
-        fits = span[-1] <= rack.units and not any(taken[face] & set(span) for face in faces)
-        cell = row[faces[0]]
-        if fits and cell is not None and not cell['device']:
+        cell = row[face]
+        if row['unit'] in starts and cell is not None and not cell['device']:
             cell['place'] = urlencode({'rack': rack.pk, 'start_u': row['unit'], 'face': device.face})
 
 

@@ -159,6 +159,7 @@ Everything is edited in the application: devices, addresses, racks, ports, cable
 
 
 - Device list filters are kept in the URL, so a view can be bookmarked. Saving from a filtered list returns to it.
+- On **Racks**, use **Find space** to search by height, mounting face and optional location. Each result starts at the lowest unit of a continuous span and opens the device form with that placement. View-only operators can open the corresponding unit on the rack.
 - A complete IP address matches exactly; longer addresses starting with it are listed separately. A fragment such as `192.0.2.` matches the start of addresses.
 - Recording an IP that another device already has needs an explicit confirmation in the form, the CSV import and the API.
 - A form refuses to save if the record changed after it was opened.

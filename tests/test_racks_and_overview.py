@@ -5,6 +5,7 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
 
+from infra.agent import free_units
 from infra.models import Address, Device, Rack, Service
 
 
@@ -130,3 +131,28 @@ class Overview(Base):
         response = self.client.get(f'/devices/{device.pk}/')
         self.assertContains(response, 'Also on')
         self.assertContains(response, f'/devices/{twin.pk}/')
+
+
+class RackFit(Base):
+    def test_two_units_respect_faces_top_of_rack_and_location(self):
+        rack = Rack.objects.create(name='R1', location='Lab', units=5)
+        Rack.objects.create(name='R2', location='Storage', units=5)
+        Device.objects.create(asset_id='B-1', name='Both sides', rack=rack, start_u=2)
+        Device.objects.create(asset_id='F-1', name='Front only', rack=rack, start_u=4, face='front')
+        page = self.client.get('/racks/', {'height': 2, 'face': 'rear', 'location': 'lab'})
+        rows = page.context['rows']
+        self.assertEqual([row['rack'] for row in rows], [rack])
+        self.assertEqual([unit for unit, _ in rows[0]['placements']], [3, 4])
+        self.assertEqual(free_units(self.user, {'rack': f'#{rack.pk}', 'height': 2, 'face': 'rear'})['free_start_units'],
+                         [3, 4])
+        _, query = rows[0]['placements'][-1]
+        form = self.client.get(f'/devices/add/?{query}').context['form']
+        self.assertEqual((form.initial['start_u'], form.initial['height_u'], form.initial['face']), ('4', '2', 'rear'))
+        self.assertEqual(self.client.get('/racks/', {'height': 2, 'face': 'both', 'location': 'Lab'}).context['rows'], [])
+
+    def test_rack_view_only_permission_does_not_disclose_placements(self):
+        Rack.objects.create(name='R1', location='Lab', units=5)
+        self.grant('view_rack')
+        page = self.client.get('/racks/', {'height': 2, 'face': 'both'})
+        self.assertNotContains(page, 'Find space for equipment')
+        self.assertEqual(page.context['rows'][0]['placements'], [])

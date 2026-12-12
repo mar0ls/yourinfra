@@ -7,6 +7,19 @@ def intersects(start, height, face, other_start, other_height, other_face):
     )
 
 
+def free_rack_starts(units, height, face, placements):
+    """Lowest unit of each contiguous span on the requested face or faces."""
+    occupied = sorted((start, start + size) for start, size, side in placements
+                      if start is not None and (face == side or 'both' in (face, side)))
+    start = 1
+    free = []
+    for lower, upper in occupied:
+        free.extend(range(start, lower - height + 1))
+        start = max(start, upper)
+    free.extend(range(start, units - height + 2))
+    return free
+
+
 def health_state(up, observed_at, now, interval):
     if observed_at is None or up is None:
         return 'unknown'
