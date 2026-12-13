@@ -30,7 +30,7 @@ from .assistant import agent_config, vision_config, diagnostic_action, diagnosti
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
-from .ipam import free_addresses, occupants_by_network, reservation_ranges
+from .ipam import address_capacity, occupants_by_network, reservation_ranges
 from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
 from .rules import STATE_PRIORITY, free_rack_starts
@@ -268,21 +268,18 @@ def subnets(request):
     occupants = occupants_by_network(Address.objects.select_related('device').filter(ip__isnull=False))
     rows = []
     for subnet in Subnet.objects.select_related('vlan').all():
-        occupied = occupants(subnet.network)
-        total = subnet.network.num_addresses
-        suggested = free_addresses(subnet.network, occupied,
-                                   reservations=reservation_ranges(subnet.network, subnet.reservations))
-        rows.append({'subnet': subnet, 'total': total, 'used': len(occupied),
-                     'free': total - len(occupied), 'addresses': occupied,
-                     'first_free': next(iter(suggested), None),
-                     'percent': min(100, round(100 * len(occupied) / total, 1))})
+        network = subnet.network
+        occupied = occupants(network)
+        capacity = address_capacity(network, occupied, reservation_ranges(network, subnet.reservations))
+        rows.append({'subnet': subnet, **capacity, 'addresses': occupied, 'records': len(occupied),
+                     'percent': round(100 * (capacity['pool'] - capacity['available']) / capacity['pool'], 1)})
     selected = request.GET.get('subnet', '')
     # A large inventory would make a very heavy page, so then only the chosen network is listed.
-    inline = sum(row['used'] for row in rows) <= IPAM_INLINE_LIMIT
+    inline = sum(row['records'] for row in rows) <= IPAM_INLINE_LIMIT
     for row in rows:
         row['listed'] = inline or selected == str(row['subnet'].pk)
         if row['listed']:
-            row['hidden_count'] = max(row['used'] - IPAM_INLINE_LIMIT, 0)
+            row['hidden_count'] = max(row['records'] - IPAM_INLINE_LIMIT, 0)
             row['addresses'] = row['addresses'][:IPAM_INLINE_LIMIT]
     duplicates = set(shared_ips().values_list('ip', flat=True))
     context = {'rows': rows, 'selected': selected, 'duplicate_ips': duplicates}

@@ -51,8 +51,8 @@ class BoundedNetworkPage(TestCase):
 
     def test_a_large_inventory_lists_only_the_chosen_network_and_caps_it(self):
         page = self.client.get('/ipam/')
-        self.assertContains(page, 'Used: 520')
-        self.assertContains(page, 'Show 520 addresses')
+        self.assertContains(page, 'Recorded: 520')
+        self.assertContains(page, 'Show 520 address records')
         self.assertNotContains(page, '10.0.0.7<')
         chosen = self.client.get('/ipam/', {'subnet': self.big.pk})
         self.assertContains(chosen, '10.0.0.7<')

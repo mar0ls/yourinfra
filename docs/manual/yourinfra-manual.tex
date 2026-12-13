@@ -431,13 +431,19 @@ when phones could not open it, such as \texttt{localhost}.
 Add a VLAN (a number from 1 to 4094 and a name), then a network in CIDR form with an optional VLAN. A network
 must be written as its network address: \texttt{192.0.2.0/24}, not \texttt{192.0.2.5/24}.
 
-\shot[0.86\linewidth]{networks}{Networks with their usage, addresses and first free address.}
+\shot[0.86\linewidth]{networks}{Networks with their address counts, addresses and first available address.}
 
 \begin{itemize}
   \item Open a network to list the addresses recorded in it. You do not assign addresses to networks; membership
         follows from the address.
-  \item Used and free counts cover the whole range, including network and broadcast addresses. The suggested
-        first free address skips those two. DHCP ranges and gateways are not known: check before using it.
+  \item To reserve a gateway address or a DHCP range, edit the network and enter one address or inclusive range
+        per line under \ui{Reserved addresses and ranges}. Suggestions skip them.
+  \item \ui{Recorded} counts each IP of the inventory once. \ui{Reserved} counts reserved addresses that are not
+        recorded. \ui{Available} counts the host addresses left to suggest: an IPv4 network and broadcast address
+        are not among them. Counts of a million or more are shortened. The bar shows the share of host addresses
+        that are recorded or reserved.
+  \item The application knows only what is recorded or reserved here: check for other DHCP ranges, gateways and
+        hosts before using an address.
   \item \ui{Add device with it} starts a new device with that address.
   \item Overlapping networks are allowed and announced. Removing a network keeps the addresses on their devices.
   \item A VLAN number cannot be changed, and a VLAN used by a network or port cannot be removed.

@@ -18,6 +18,8 @@ STATE_LABELS = {
     'paused': 'Paused',
 }
 
+SUPERSCRIPT = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
+
 
 @register.filter
 def state_label(state):
@@ -28,6 +30,15 @@ def state_label(state):
 def wrap_ip(ip):
     """Let a long IPv6 address wrap after its colons instead of widening a table."""
     return mark_safe(':<wbr>'.join(escape(group) for group in str(ip).split(':')))
+
+
+@register.filter
+def compact_count(count):
+    """Shorten the address counts of large IPv6 networks, e.g. 1.8 × 10¹⁹."""
+    if count < 1_000_000:
+        return str(count)
+    mantissa, exponent = f'{count:.1e}'.split('e+')
+    return f'≈ {mantissa} × 10{str(int(exponent)).translate(SUPERSCRIPT)}'
 
 
 # How the administration index and sidebar group Django's alphabetical model list.

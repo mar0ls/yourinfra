@@ -6,8 +6,9 @@ from django.contrib.auth.models import Permission
 from django.test import SimpleTestCase, TestCase
 
 from infra.agent import free_ips
-from infra.ipam import free_addresses, reservation_ranges
+from infra.ipam import address_capacity, free_addresses, reservation_ranges
 from infra.models import Address, Device, NetworkPort, Subnet, Vlan
+from infra.templatetags.infra_extras import compact_count
 
 
 class FirstFreeAddress(SimpleTestCase):
@@ -37,6 +38,33 @@ class FirstFreeAddress(SimpleTestCase):
         ranges = reservation_ranges(network, '2001:db8::1 - 2001:db8:ffff::1\n2001:db8:ffff::1 - 2001:db8:ffff::3')
         self.assertEqual(free_addresses(network, [], 2, reservations=ranges),
                          ['2001:db8:ffff::4', '2001:db8:ffff::5'])
+
+    def test_capacity_matches_suggestions_at_network_boundaries(self):
+        for cidr, expected in (('192.0.2.0/31', 2), ('192.0.2.7/32', 1),
+                               ('2001:db8::/127', 2), ('2001:db8::1/128', 1),
+                               ('192.0.2.0/30', 2), ('2001:db8::/126', 3)):
+            with self.subTest(cidr=cidr):
+                network = ip_network(cidr)
+                capacity = address_capacity(network, [], [])
+                suggestions = free_addresses(network, [], count=10)
+                self.assertEqual(capacity['available'], expected)
+                self.assertEqual(capacity['available'], len(suggestions))
+                self.assertEqual(capacity['first_free'], suggestions[0])
+
+    def test_capacity_counts_a_large_ipv6_reservation_without_expanding_the_range(self):
+        network = ip_network('2001:db8::/64')
+        ranges = reservation_ranges(network, '2001:db8::1 - 2001:db8::ffff:ffff:ffff:ffff')
+        self.assertEqual(address_capacity(network, [], ranges),
+                         {'used': 0, 'reserved': 2**64 - 1, 'available': 0, 'pool': 2**64 - 1,
+                          'first_free': None})
+
+
+class CompactCount(SimpleTestCase):
+    def test_only_very_large_counts_are_shortened(self):
+        self.assertEqual(compact_count(999_999), '999999')
+        self.assertEqual(compact_count(1_000_000), '≈ 1.0 × 10⁶')
+        self.assertEqual(compact_count(9_960_000), '≈ 1.0 × 10⁷')
+        self.assertEqual(compact_count(2**64 - 1), '≈ 1.8 × 10¹⁹')
 
 
 ALL = ('view_device', 'add_device', 'add_address', 'view_subnet', 'add_subnet', 'change_subnet', 'delete_subnet',

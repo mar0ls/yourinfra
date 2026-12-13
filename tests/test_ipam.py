@@ -46,10 +46,25 @@ class Ipam(TestCase):
         response = self.client.get('/ipam/')
         self.assertContains(response, '192.0.2.0/29')
         self.assertContains(response, 'VLAN 20')
-        self.assertContains(response, 'Free: 7')
-        self.assertContains(response, 'Used: 1')
+        self.assertContains(response, 'Available: 5')
+        self.assertContains(response, 'Recorded: 1')
+        self.assertContains(response, 'Reserved: 0')
         self.assertContains(response, '192.0.2.3')
         self.assertContains(response, f'/devices/{device.pk}/')
+
+    def test_capacity_counts_unique_ips_without_counting_reserved_records_twice(self):
+        subnet = Subnet.objects.create(cidr='192.0.2.0/29',
+                                       reservations='192.0.2.2 - 192.0.2.4\n192.0.2.3 - 192.0.2.5')
+        for asset_id in ('LAB-01', 'LAB-02'):
+            Device.objects.create(asset_id=asset_id, name=asset_id).addresses.create(ip='192.0.2.2')
+        response = self.client.get('/ipam/', {'subnet': subnet.pk})
+        self.assertContains(response, 'Recorded: 1')
+        self.assertContains(response, 'Reserved: 3')
+        self.assertContains(response, 'Available: 2')
+        row, = response.context['rows']
+        self.assertEqual((row['records'], row['first_free']), (2, '192.0.2.1'))
+        self.assertContains(response, 'class="tag tag-warning">Duplicate', count=2)
+        self.assertEqual(row['percent'], 66.7)  # 4 of the 6 host addresses
 
     def test_ipam_requires_subnet_permission(self):
         viewer = get_user_model().objects.create_user('viewer')
