@@ -132,6 +132,7 @@ class ApiRacksServicesSubnets(TestCase):
         response = self.get(f'/api/v1/subnets/{self.subnet.pk}/')
         body = response.json()
         self.assertEqual(body['cidr'], '192.0.2.0/24')
+        self.assertEqual(body['reservations'], '')
 
     def test_an_unknown_rack_pk_is_a_404(self):
         response = self.get('/api/v1/racks/999999/')

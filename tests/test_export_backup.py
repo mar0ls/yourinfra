@@ -30,7 +30,7 @@ class ExportInventory(TestCase):
     def setUp(self):
         self.rack = Rack.objects.create(name='A', location='Lab', units=12)
         self.vlan = Vlan.objects.create(id=10, name='Lab')
-        self.subnet = Subnet.objects.create(cidr='192.0.2.0/24', vlan=self.vlan)
+        self.subnet = Subnet.objects.create(cidr='192.0.2.0/24', vlan=self.vlan, reservations='192.0.2.1')
         self.first = Device.objects.create(asset_id='LAB-01', name='Server', rack=self.rack,
                                            start_u=1, height_u=2, notes='Runs the lab')
         self.first.addresses.create(ip='192.0.2.10', role='management')
@@ -48,7 +48,8 @@ class ExportInventory(TestCase):
         self.assertEqual(document['version'], 1)
         self.assertEqual([rack['name'] for rack in document['racks']], ['A'])
         self.assertEqual([vlan['id'] for vlan in document['vlans']], [10])
-        self.assertEqual([subnet['cidr'] for subnet in document['subnets']], ['192.0.2.0/24'])
+        self.assertEqual([(subnet['cidr'], subnet['reservations']) for subnet in document['subnets']],
+                         [('192.0.2.0/24', '192.0.2.1')])
         self.assertEqual([device['asset_id'] for device in document['devices']], ['LAB-01', 'LAB-02'])
         server = document['devices'][0]
         self.assertEqual(server['rack'], {'name': 'A', 'location': 'Lab'})

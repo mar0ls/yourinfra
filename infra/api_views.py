@@ -367,7 +367,8 @@ def service_detail(request, pk):
 
 
 def serialize_subnet(subnet):
-    return {'id': subnet.pk, 'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id}
+    return {'id': subnet.pk, 'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id,
+            'reservations': subnet.reservations}
 
 
 @csrf_exempt

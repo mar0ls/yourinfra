@@ -66,7 +66,8 @@ def inventory_document():
                   for rack in Rack.objects.order_by('location', 'name')],
         'vlans': [{'id': vlan.pk, 'name': vlan.name, 'revision': vlan.revision}
                   for vlan in Vlan.objects.order_by('id')],
-        'subnets': [{'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id}
+        'subnets': [{'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id,
+                     'reservations': subnet.reservations}
                     for subnet in Subnet.objects.order_by('cidr')],
         'devices': [_device(device) for device in devices],
         'links': [{'a': _link_end(link.port_a), 'b': _link_end(link.port_b)} for link in links],
