@@ -419,6 +419,11 @@ the form, and the device moves when you save it.
 
 \shot[0.6\linewidth]{rack-place}{Picking a unit for a device.}
 
+To look for room in all racks, open \ui{Racks} and use \ui{Find space}: give the height, the face (front, rear or
+both) and, if you like, part of a location. Each rack with room lists the units the device can start at, that is
+its lowest unit, up to ten per rack. Choosing one opens the new device form with the placement filled in. Without
+permission to add devices it opens the rack at that unit.
+
 \ui{Print labels} opens one label per device, ordered by unit, with a QR code that opens the device page. Use the
 browser's print dialog; the navigation and page heading are left out. The codes use \texttt{YOURINFRA\_PUBLIC\_URL}
 when it is set, otherwise the address the page was opened with. The page says which address that is and warns
@@ -551,6 +556,17 @@ like one of yours, and its address would then be attached there. Read the previe
 
 \subsection{DHCP leases (dnsmasq)}
 
+In the application, open \ui{DHCP sync} and upload a dnsmasq lease file: UTF-8, up to 256 KiB and 1,000 leases.
+The preview shows each lease next to the recorded IP, conflicts first, with links to the devices that already hold
+the requested address. Applying it changes the IP of addresses matched by MAC. Expired leases, conflicting rows
+and unknown MACs are skipped; nothing new is created. You need permission to view devices and to change addresses.
+A preview expires after 10 minutes and has to be repeated if the result has changed in the meantime.
+
+The file needs Unix expiry times in seconds, with \texttt{0} for a lease that does not expire. Builds of dnsmasq
+that store lease durations instead are not supported.
+
+The same file can be read from the command line:
+
 \begin{lstlisting}
 Preview. Updated: 1. New: 0. Unchanged: 0. Unmatched: 1. Conflicts: 1. Not trusted: 1.
   Update ap-hallway [AP-01]: 02:00:00:00:00:0b 192.0.2.40 -> 192.0.2.41 (matched by MAC)
@@ -664,6 +680,11 @@ what you have, such as \texttt{dmidecode -t system} output, \texttt{show version
 ask it to add or fill in a device. The model searches devices, reads one device without its notes, finds free
 units in a rack and unrecorded addresses in a network, and takes the next asset ID for a prefix. It cannot
 write: each change comes back as a card.
+
+A card for a device shows the text that a model name, serial number, Service Tag or MAC address was taken from,
+when there is one. A model name has to appear in the text you supplied. If a label read from a photo is
+unreadable or contradicts itself, the assistant marks the field for review: compare it with the label before you
+save.
 
 \begin{itemize}
   \item \ui{Save} on a card writes it, as your account. Nothing else does. A card expires after 15 minutes and is

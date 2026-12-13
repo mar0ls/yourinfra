@@ -8,7 +8,7 @@ def intersects(start, height, face, other_start, other_height, other_face):
 
 
 def free_rack_starts(units, height, face, placements):
-    """Lowest unit of each contiguous span on the requested face or faces."""
+    """Every unit a device of this height can start at, on the requested face or faces."""
     occupied = sorted((start, start + size) for start, size, side in placements
                       if start is not None and (face == side or 'both' in (face, side)))
     start = 1

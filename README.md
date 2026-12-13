@@ -159,7 +159,7 @@ Everything is edited in the application: devices, addresses, racks, ports, cable
 
 
 - Device list filters are kept in the URL, so a view can be bookmarked. Saving from a filtered list returns to it.
-- On **Racks**, use **Find space** to search by height, mounting face and optional location. Each result starts at the lowest unit of a continuous span and opens the device form with that placement. View-only operators can open the corresponding unit on the rack.
+- On **Racks**, use **Find space** to search by height, mounting face and optional location. Each result is a unit the device can start at and opens the device form with that placement. View-only operators can open the corresponding unit on the rack.
 - On **Networks**, edit a network to reserve a gateway address or a DHCP range. Enter one address or inclusive range per line. Suggestions in the network view, device form and assistant skip these per-network reservations. The network counters show distinct recorded IPs, reserved IPs without a record and the host addresses still available for suggestions.
 - A complete IP address matches exactly; longer addresses starting with it are listed separately. A fragment such as `192.0.2.` matches the start of addresses.
 - Recording an IP that another device already has needs an explicit confirmation in the form, the CSV import and the API.
