@@ -12,7 +12,7 @@
 \newcommand{\appversion}{0.2.0}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
-\newcommand{\releasedate}{12 December 2026}
+\newcommand{\releasedate}{13 December 2026}
 
 \definecolor{teal}{HTML}{0B6E5F}
 \definecolor{ink}{HTML}{15201D}
@@ -82,8 +82,8 @@ through an API and export or back it up from the command line. Racks print QR la
 an attention digest to ntfy or e-mail.
 
 It does not scan or probe your network. Discovery works from files and services you point it at (DHCP leases,
-LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. ``Free'' always
-means \emph{not recorded in the inventory}.
+LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. A free or available address is one
+that is neither recorded nor reserved \emph{in this inventory}.
 
 \section{Installation}
 
@@ -360,8 +360,8 @@ device is refused.
 
 \textbf{Addresses.} Each row needs an IP or a MAC address and has a role (\texttt{management} unless you change
 it). A MAC address may be typed with colons, dashes, dots or no separators, as printed on labels; it is stored
-as \texttt{aa:bb:cc:dd:ee:ff}. \ui{Add another address} adds a row; tick \ui{Remove} to delete one. To use an unrecorded address, pick a
-network and click \ui{Fill first free IP}.
+as \texttt{aa:bb:cc:dd:ee:ff}. \ui{Add another address} adds a row; tick \ui{Remove} to delete one. To take an address that is neither recorded nor
+reserved, pick a network and click \ui{Fill first free IP}.
 
 \shot[0.8\linewidth]{free-address}{A free address filled in, not yet saved.}
 
@@ -423,6 +423,8 @@ To look for room in all racks, open \ui{Racks} and use \ui{Find space}: give the
 both) and, if you like, part of a location. Each rack with room lists the units the device can start at, that is
 its lowest unit, up to ten per rack. Choosing one opens the new device form with the placement filled in. Without
 permission to add devices it opens the rack at that unit.
+
+\shot[0.8\linewidth]{find-space}{Units where a 2U device can start, rack by rack.}
 
 \ui{Print labels} opens one label per device, ordered by unit, with a QR code that opens the device page. Use the
 browser's print dialog; the navigation and page heading are left out. The codes use \texttt{YOURINFRA\_PUBLIC\_URL}
@@ -533,7 +535,7 @@ that point to different devices stop the import, and so does a rack position tak
 
 \ui{Export} downloads the inventory. The CSV has the columns of the import, one address per device, so it can be
 edited and imported again. Spreadsheets open it as UTF-8, and a value that a spreadsheet would run as a formula
-starts with an apostrophe, which the import removes. The JSON holds racks, VLANs, networks, devices with all
+starts with an apostrophe, which the import removes. The JSON holds racks, VLANs, networks with their reservations, devices with all
 their addresses, ports and services, and cables, but no accounts, tokens or history; it needs permission to view
 all of them. \texttt{export\_inventory} (section~\ref{sec:backup}) writes the same files on the host.
 
@@ -541,8 +543,9 @@ all of them. \texttt{export\_inventory} (section~\ref{sec:backup}) writes the sa
 
 \section{Network discovery}
 
-These are commands for the administrator. Each one only shows what it would do; add \texttt{--apply} to write.
-Run them inside the container, after copying the input file into it:
+The commands in this section are for the administrator; DHCP leases can also be reviewed in the application. Each
+command only shows what it would do; add \texttt{--apply} to write. Run them inside the container, after copying
+the input file into it:
 
 \begin{lstlisting}
 docker compose cp dnsmasq.leases app:/tmp/dnsmasq.leases
@@ -565,7 +568,9 @@ A preview expires after 10 minutes and has to be repeated if the result has chan
 The file needs Unix expiry times in seconds, with \texttt{0} for a lease that does not expire. Builds of dnsmasq
 that store lease durations instead are not supported.
 
-The same file can be read from the command line:
+\shot[0.82\linewidth]{dhcp-sync}{A lease file under review: one update, one conflict and the rows that are skipped.}
+
+The same file can be read by \texttt{sync\_dhcp\_leases}, whose preview looks like this:
 
 \begin{lstlisting}
 Preview. Updated: 1. New: 0. Unchanged: 0. Unmatched: 1. Conflicts: 1. Not trusted: 1.
@@ -678,7 +683,7 @@ Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state
 With \texttt{YOURINFRA\_AGENT=1} the assistant becomes a chat that works through tools. Ask a question, or paste
 what you have, such as \texttt{dmidecode -t system} output, \texttt{show version}, a label or an invoice line, and
 ask it to add or fill in a device. The model searches devices, reads one device without its notes, finds free
-units in a rack and unrecorded addresses in a network, and takes the next asset ID for a prefix. It cannot
+units in a rack, the address counts and unrecorded addresses of networks, and takes the next asset ID for a prefix. It cannot
 write: each change comes back as a card.
 
 A card for a device shows the text that a model name, serial number, Service Tag or MAC address was taken from,
@@ -740,7 +745,7 @@ GET, POST /api/v1/links/ & List or add a cable between two port IDs \\
 GET, DELETE /api/v1/links/<id>/ & Read or remove a cable \\
 GET, POST /api/v1/vlans/ & List or add a VLAN \\
 GET, PATCH, DELETE /api/v1/vlans/<id>/ & Read, rename or remove a VLAN; its number cannot change \\
-GET /api/v1/racks/, services/, subnets/ & Read-only lists and single records \\
+GET /api/v1/racks/, services/, subnets/ & Read-only lists and single records; a network includes its reservations \\
 \bottomrule
 \end{tabularx}
 
@@ -810,6 +815,7 @@ Networks and VLANs & \perm{view\_device}, \perm{view\_subnet}, and add, change o
 Ports and cables & \perm{view\_device}, \perm{view\_networkport}, \perm{view\_networklink}, and the matching add,
 change and delete \\
 Services & \perm{view\_device}, \perm{view\_service}, and the matching add, change and delete \\
+DHCP sync in the application & \perm{view\_device}, \perm{change\_address} \\
 CSV import & \perm{view\_device}, \perm{add\_device}, \perm{add\_address}; \perm{change\_device} to fill existing
 devices \\
 Accounts & \perm{auth.view\_user}, \perm{auth.add\_user}, \perm{auth.change\_user}, \perm{auth.delete\_user} \\

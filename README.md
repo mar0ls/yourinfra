@@ -47,11 +47,11 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 ## Features
 
 - Devices with IP and MAC addresses, warranty date, management URL, notes and a change timeline.
-- Racks with front and rear elevation; free units link to "add device here".
-- Ports and cables between devices, VLANs and IP networks with the first unrecorded address.
+- Racks with front and rear elevation; free units link to "add device here", and a search across racks finds room for a given height.
+- Ports and cables between devices, VLANs, and IP networks with reserved ranges, address counts and the first available address.
 - Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, vendor, model, location, IP, MAC, rack or network.
 - CSV import with a preview and CSV or JSON export, from the application; the CSV carries rack position, warranty, notes and a MAC.
-- A JSON API with per-user tokens, created on the API tokens page. Discovery from DHCP leases, LLDP and Proxmox VE.
+- A JSON API with per-user tokens, created on the API tokens page. Discovery from DHCP leases (command or reviewed upload), LLDP and Proxmox VE.
 - Printable QR labels for a whole rack; a phone can scan barcodes into the search and identifier fields.
 - Port ranges such as `ether[1-24]`, dated notes added from the device page, moving a device by picking a free unit on the rack view.
 - Accounts, permissions and the audit log edited in the application.
@@ -165,7 +165,7 @@ Everything is edited in the application: devices, addresses, racks, ports, cable
 - Recording an IP that another device already has needs an explicit confirmation in the form, the CSV import and the API.
 - A form refuses to save if the record changed after it was opened.
 - A rack cannot be made shorter than its highest device.
-- "Free" addresses are only unrecorded ones. DHCP ranges, gateways and undocumented hosts are unknown to the application.
+- A suggested address is one that is neither recorded nor reserved. Other DHCP ranges, gateways and undocumented hosts are unknown to the application.
 - A VLAN used by a network or port cannot be removed. Removing a network keeps the addresses on their devices.
 - The overview links every warning to a filtered device list: expired or ending warranty, duplicate IPs, devices without a location and ports without a cable.
 - The field card (`/devices/<id>/card/`) is a printable summary with a QR code linking to the device page. A rack can print one label per device at `/racks/<id>/labels/`. The codes use `YOURINFRA_PUBLIC_URL` when it is set, otherwise the address the page was opened with; the labels page warns when that is `localhost`.
@@ -185,7 +185,7 @@ python manage.py export_inventory --format csv --output /data/inventory.csv
 python manage.py backup_db /data/backup.sqlite3.enc   # asks for a passphrase
 ```
 
-`export_inventory` writes to standard output by default and needs `--output` and `--force` to replace a file. JSON holds racks, VLANs, networks, addresses, ports, cables and services; it does not contain accounts, tokens or history. CSV uses exactly the columns of the import template, so it can be imported again; it keeps one address per device and warns on stderr when the 200-row or 64 KiB import limits or the missing fields make that lossy. The CSV is the import format and is not escaped against spreadsheet formula injection; do not open it in a spreadsheet without checking it.
+`export_inventory` writes to standard output by default and needs `--output` and `--force` to replace a file. JSON holds racks, VLANs, networks with their reservations, addresses, ports, cables and services; it does not contain accounts, tokens or history. CSV uses exactly the columns of the import template, so it can be imported again; it keeps one address per device and warns on stderr when the 200-row or 64 KiB import limits or the missing fields make that lossy. The CSV is the import format and is not escaped against spreadsheet formula injection; do not open it in a spreadsheet without checking it.
 
 ### Backups
 
@@ -228,6 +228,7 @@ Operators need Django permissions, not `staff` status.
 | Networks and VLANs | `view_device`, `view_subnet`, plus `add_`, `change_` or `delete_` of `subnet` and `vlan`; VLANs also `view_vlan` |
 | Ports and cables | `view_device`, `view_networkport`, `view_networklink`, plus the matching `add_`, `change_`, `delete_` |
 | Services | `view_device`, `view_service`, plus the matching `add_`, `change_`, `delete_` |
+| DHCP sync in the application | `view_device`, `change_address` |
 | CSV import | `view_device`, `add_device`, `add_address`; `change_device` to fill in existing devices |
 | Accounts | `auth.view_user`, `auth.add_user`, `auth.change_user`, `auth.delete_user`; without administrator status only accounts and permissions no wider than one's own |
 | Audit log | `view_auditentry` |
@@ -359,7 +360,7 @@ A token has the permissions of its user and expires after the chosen time. A new
 | `GET`, `DELETE /api/v1/links/<id>/` | Read or remove a cable |
 | `GET`, `POST /api/v1/vlans/` | List or add a VLAN |
 | `GET`, `PATCH`, `DELETE /api/v1/vlans/<id>/` | Read, rename or remove a VLAN; the number cannot change |
-| `GET /api/v1/racks/`, `services/`, `subnets/` (and `<id>/`) | Read only |
+| `GET /api/v1/racks/`, `services/`, `subnets/` (and `<id>/`) | Read only; a network includes its reservations |
 
 Reading devices needs `view_device`; creating, changing and adding addresses need `view_device` together with `add_device`, `change_device` or `add_address`. Setting `rack`, `start_u`, `height_u` or `face` also needs `view_rack`. Ports and cables use the same `view_device`, `view_networkport` and `view_networklink` combination as the application; VLANs need `view_device`, `view_subnet` and `view_vlan`. Removing a port that has a cable also needs `delete_networklink`.
 
@@ -389,7 +390,7 @@ iDRAC at 192.0.2.15, MAC 4c:d9:8f:00:11:22
 
 Drafts show the source text for model, serial, Service Tag and MAC when available. Model names must appear in the supplied text. When common labels in a photo transcription contain unreadable or conflicting values, the assistant flags those fields for review. Compare the transcription with the original label before saving.
 
-The model can search devices, read one device (without its notes), list racks and the units where a device fits, list networks and their unrecorded addresses, and get the next asset ID for a prefix such as `SRV`. It cannot write. A new device, fields to fill in, an address, ports or a move come back as a card that you save or ignore:
+The model can search devices, read one device (without its notes), list racks and the units where a device fits, list networks with their address counts and unrecorded addresses, and get the next asset ID for a prefix such as `SRV`. It cannot write. A new device, fields to fill in, an address, ports or a move come back as a card that you save or ignore:
 
 - A card is checked like a row of the CSV import: it fills only empty fields of an existing device, and an IP held by another device needs a confirmation on the card.
 - "Edit before saving" opens the device form with the card's values filled in, to correct an asset ID, a name or a field the model got wrong; the form saves as usual.
