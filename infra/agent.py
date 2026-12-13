@@ -22,7 +22,7 @@ from . import macvendor
 from .assistant import model_reply, vision_config
 from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
-from .ipam import free_addresses, occupants_by_network, reservation_ranges
+from .ipam import address_capacity, free_addresses, occupants_by_network, reservation_ranges
 from .models import Address, Device, Rack, Subnet
 from .rules import free_rack_starts
 from .search import clean_query, device_filter
@@ -233,8 +233,17 @@ def free_units(user, args, seen=''):
 def list_networks(user, args, seen=''):
     subnets = list(Subnet.objects.select_related('vlan')[:100])
     inside = occupants_by_network(Address.objects.filter(ip__isnull=False))
-    return {'networks': [{'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id,
-                          'recorded_addresses': len(inside(subnet.network))} for subnet in subnets]}
+    networks = []
+    for subnet in subnets:
+        network = subnet.network
+        capacity = address_capacity(network, inside(network), reservation_ranges(network, subnet.reservations))
+        # A small model garbles a 20-digit IPv6 count, and reads 10¹⁹ as 10^9, so large counts go in plain text.
+        reserved, available = (count if count < 1_000_000 else f'about {count:.1e}'.replace('e+', ' x 10^')
+                               for count in (capacity['reserved'], capacity['available']))
+        networks.append({'cidr': subnet.cidr, 'name': subnet.name, 'vlan': subnet.vlan_id,
+                         'recorded_addresses': capacity['used'], 'reserved_addresses': reserved,
+                         'available_addresses': available})
+    return {'networks': networks}
 
 
 def free_ips(user, args, seen=''):
@@ -519,7 +528,7 @@ TOOLS = {
     'list_racks': (('infra.view_device', 'infra.view_rack'), list_racks, 'Racks with their IDs and sizes. args: {}'),
     'free_units': (('infra.view_device', 'infra.view_rack'), free_units,
                    'Start units where a device of this height fits. args: {rack, height, face?}'),
-    'list_networks': (('infra.view_device', 'infra.view_subnet'), list_networks, 'Recorded IP networks. args: {}'),
+    'list_networks': (('infra.view_device', 'infra.view_subnet'), list_networks, 'Recorded IP networks with recorded, reserved and available address counts. args: {}'),
     'free_ips': (('infra.view_device', 'infra.view_subnet'), free_ips,
                  'Lowest unrecorded addresses of a network. args: {network, count?}'),
     'next_asset_id': (('infra.view_device',), next_asset_id,

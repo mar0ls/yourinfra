@@ -397,6 +397,19 @@ class AgentTools(TestCase):
         rear = agent.free_units(self.user, {'rack': 'Lab / B', 'height': 2, 'face': 'rear'})['free_start_units']
         self.assertEqual(rear, [1, 2, 3, 4, 5])
 
+    def test_list_networks_counts_like_the_network_page(self):
+        Subnet.objects.create(cidr='192.0.2.0/29', reservations='192.0.2.1')
+        for asset_id in ('LAB-01', 'LAB-02'):
+            Device.objects.create(asset_id=asset_id, name=asset_id).addresses.create(ip='192.0.2.2')
+        network, = agent.list_networks(self.user, {})['networks']
+        self.assertEqual((network['recorded_addresses'], network['reserved_addresses'],
+                          network['available_addresses']), (1, 1, 4))
+
+    def test_list_networks_shortens_huge_ipv6_counts(self):
+        Subnet.objects.create(cidr='2001:db8::/64')
+        network, = agent.list_networks(self.user, {})['networks']
+        self.assertEqual(network['available_addresses'], 'about 1.8 x 10^19')
+
     def test_free_ips_only_for_recorded_networks(self):
         Subnet.objects.create(cidr='192.0.2.0/29')
         Address.objects.create(device=Device.objects.create(asset_id='A', name='A'), ip='192.0.2.1')
