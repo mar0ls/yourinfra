@@ -424,6 +424,10 @@ section.narrow { max-width: 44rem; }
 }
 
 /* Phones: table rows become cards, so nothing scrolls sideways */
+@media (max-width: 22rem) {
+  .search-open-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+}
+
 @media (max-width: 44rem) {
   .panel { padding: var(--space-4) var(--space-3); }
   .flush > .table-title { padding-inline: var(--space-3); }
