@@ -26,6 +26,7 @@ Panels are flat with a border and a one-pixel shadow. Only the search dialog, th
 - Errors stay on the form; empty lists explain the next step.
 - Forms refuse to overwrite data changed after they were opened.
 - A duplicate IP is confirmed explicitly.
+- The assistant is a chat: conversations on the side, the composer at the bottom, suggestions only while empty.
 - The device list keeps filters in the URL. Quick search says why each result matched and lists exact IP matches separately.
 - Native form submission, visible focus, Escape closes overlays. Background requests show a loading state and explain failures.
 - Only the drawer and assistant panel slide, and not with reduced motion.

@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.2.1}
+\newcommand{\appversion}{0.2.2}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{16 December 2026}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.1
+  mar0ls/yourinfra:0.2.2
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.2.1
+    image: mar0ls/yourinfra:0.2.2
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -671,7 +671,10 @@ address, links to your installation; use a channel you trust.
 
 \shot[0.86\linewidth]{assistant}{A move proposed by the assistant, waiting for approval.}
 
-Open it from the top bar or the sidebar. Without a language model it understands:
+Open it from the sidebar as a full page, or from the top bar as a panel beside the page you are on. \ui{Send} or
+Enter asks; Shift+Enter starts a new line. \ui{New conversation} starts over; earlier ones stay in the list until you
+delete them one by one or with \ui{Delete all}. An account keeps up to 20 conversations of 20 turns, with the
+questions and short answers but not the cards. Without a language model it understands:
 
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule
@@ -687,7 +690,15 @@ Nothing changes until you click \ui{Approve move}, within ten minutes.
 
 \subsection{Connecting a model}\label{sec:model}
 
-An administrator sets \texttt{YOURINFRA\_AI} and \texttt{YOURINFRA\_MODEL}:
+An administrator chooses the model under \ui{Assistant settings}, or with the environment variables
+\texttt{YOURINFRA\_AI} and \texttt{YOURINFRA\_MODEL}. Settings saved in the application override the environment
+until \ui{Use environment settings} removes them. Saving and testing ask for the current password. The API token is
+stored encrypted and dropped when the server address changes. An address on the internet is refused unless the
+environment has \texttt{YOURINFRA\_ALLOW\_CLOUD=1}.
+
+\shot[0.8\linewidth]{assistant-settings}{Choosing and testing the model.}
+
+The providers:
 
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule

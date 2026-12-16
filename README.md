@@ -70,7 +70,7 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.1
+  mar0ls/yourinfra:0.2.2
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -84,7 +84,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.1
+  mar0ls/yourinfra:0.2.2
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -93,7 +93,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.2.1
+    image: mar0ls/yourinfra:0.2.2
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -399,9 +399,13 @@ Every error is a JSON object with `detail`; a validation error names the field, 
 
 ## Assistant
 
+The assistant is a chat, on its own page or in a side panel opened from the header. Each account keeps its conversations (the questions and short answers, not the cards) until they are deleted, up to 20 of 20 turns each.
+
 Without a model it understands `search <text>`, `status` and `move SRV-01 #1 U7` (`#1` is the rack ID). A move is saved only after approval.
 
 ### Connecting a model
+
+Set it with the environment variables below, or as an administrator under **Assistant settings**, which also tests the connection. Saved settings override the environment until removed with "Use environment settings". There the current password is asked for, the API token is stored encrypted and dropped when the server address changes, and an address on the internet is refused unless `YOURINFRA_ALLOW_CLOUD=1`. That opt-in, the OpenAI key and the MAC vendor lookup are set in the environment only.
 
 | `YOURINFRA_AI` | Server | `YOURINFRA_AI_URL` default | Token |
 | --- | --- | --- | --- |
