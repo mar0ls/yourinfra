@@ -71,7 +71,7 @@ class RateLimit:
         if request.path_info not in EXEMPT:
             wait = hit('requests', identity(request), settings.RATE_LIMIT)
             if not wait and request.method == 'POST' and request.path_info == reverse('assistant') \
-                    and request.user.is_authenticated:
+                    and request.user.is_authenticated and ('question' in request.POST or 'example' in request.POST):
                 # Each question may call a language model and hold a worker for many seconds.
                 wait = hit('assistant', request.user.pk, settings.ASSISTANT_RATE_LIMIT)
             if wait:

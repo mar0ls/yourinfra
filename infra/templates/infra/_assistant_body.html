@@ -1,61 +1,84 @@
-<div class="page-head"><div><h1>Assistant</h1>
+<div class="chat-title page-head"><div><h1>Assistant</h1>
 <p class="subtitle">{% if agent_available %}Ask about the inventory, or paste a label, command output or an invoice line to add or fill in devices.{% else %}Find equipment, check service status or prepare a rack move.{% endif %}</p></div></div>
-{% if model_problem %}<p class="alert alert-warning" role="status">The model is not used. {{ model_problem }}</p>{% endif %}
-<div class="assistant-layout">
-  <div class="assistant-main">
-    {% if thread %}
-    <section class="panel assistant-thread" aria-label="Conversation history">
-      <div class="assistant-thread-head"><h2>History</h2>
-        <form method="post">{% csrf_token %}{% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}<input type="hidden" name="clear_history" value="1"><button class="button ghost">Clear</button></form>
-      </div>
-      <ol class="assistant-thread-list">
-        {% for turn in thread %}<li><time datetime="{{ turn.timestamp }}">{{ turn.display_time }}</time><strong>{{ turn.question }}</strong><span>{{ turn.summary }}</span></li>{% endfor %}
+{% if model_problem %}<p class="alert alert-warning" role="status">The model is not used. {{ model_problem }}{% if user.is_superuser %} <a href="{% url 'assistant_settings' %}">Assistant settings</a>{% endif %}</p>{% endif %}
+<div class="chat">
+  <details class="chat-side"{% if not in_panel %} open{% endif %}>
+    <summary>Conversations</summary>
+    <form method="post">{% csrf_token %}{% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
+      <button class="button chat-new" name="new_conversation" value="1">{% include 'infra/_icon.html' with name='plus' %}New conversation</button>
+      {% if conversations %}
+      <ul class="chats-list">
+        {% for item in conversations %}<li{% if item.pk == conversation.pk %} class="is-current"{% endif %}><button class="chat-open" name="open_conversation" value="{{ item.pk }}"{% if item.pk == conversation.pk %} aria-current="true"{% endif %}><span>{{ item.title }}</span><time datetime="{{ item.updated|date:'c' }}">{{ item.updated|date:'Y-m-d H:i' }}</time></button><button class="chat-delete" name="delete_conversation" value="{{ item.pk }}" aria-label="Delete conversation: {{ item.title }}" title="Delete">{% include 'infra/_icon.html' with name='trash' %}</button></li>{% endfor %}
+      </ul>
+      <p class="chats-foot"><span class="muted">Saved for your account until deleted.</span><button class="button ghost" name="clear_history" value="1">Delete all</button></p>
+      {% endif %}
+    </form>
+  </details>
+  <div class="chat-main">
+    <div class="chat-log">
+      {% if thread %}
+      <ol class="assistant-thread">
+        {% for turn in thread %}
+        <li class="msg msg-user"><p class="bubble">{{ turn.question|linebreaksbr }}</p><time datetime="{{ turn.timestamp }}">{{ turn.display_time }}</time></li>
+        {% if not forloop.last or not answered %}<li class="msg msg-bot"><span class="avatar" aria-hidden="true">{% include 'infra/_icon.html' with name='chat' %}</span><p class="bubble">{{ turn.summary }}</p></li>{% endif %}
+        {% endfor %}
       </ol>
-    </section>
-    {% endif %}
-    {% if agent_result %}{% include 'infra/_agent_reply.html' %}{% endif %}
-    {% if diagnostic_device %}{% include 'infra/diagnostic.html' %}{% endif %}
-    <section class="panel assistant-composer">
-      <form method="post" id="assistant-form"{% if photo_available %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
-        {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
-        <label for="question">Question or command</label>
-        <textarea id="question" name="question" rows="{% if agent_available %}5{% else %}3{% endif %}"{% if not photo_available %} required{% endif %} maxlength="{{ question_limit }}" placeholder="{% if agent_available %}e.g. Add a server: Dell R740, Service Tag 7XK2J93, iDRAC 192.0.2.15, rack A U7{% else %}e.g. search ABC1234{% endif %}" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
-        {% if photo_available %}<div class="assistant-photo"><label for="photo">Photo of a label or screen (optional)</label>
-        <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" aria-describedby="photo-help">
-        <p id="photo-help" class="muted">The browser makes large photos smaller before sending. The model's reading is shown with the answer.</p></div>{% endif %}
-        {% if mac_lookup_available %}<div class="assistant-mode"><label><input type="checkbox" name="mac_lookup" value="1" aria-describedby="mac-lookup-help"> Look up vendors of the MAC addresses online</label>
-        <p id="mac-lookup-help" class="muted">For this question only. The first half of each MAC address from your text is sent to api.macvendors.com; random (locally administered) addresses are not.</p></div>{% endif %}
-        <p id="question-help" class="muted">Do not enter passwords, keys or tokens.{% if agent_available %} Your text and the records the assistant looks up are sent to the configured model. Changes are saved only when you approve them.{% endif %}</p>
-        {% if diagnostic_available %}
-        <div class="assistant-mode">
-          <label><input type="checkbox" name="mode" value="diagnostic" aria-describedby="diagnostic-help"{% if diagnostic_selected %} checked{% endif %}> Local diagnostics</label>
-          <p id="diagnostic-help" class="muted">Checks the state and history of one device. Give its identifier and a time window. Read-only.</p>
+      {% elif not answered %}
+      <div class="chat-empty">
+        <span class="avatar" aria-hidden="true">{% include 'infra/_icon.html' with name='chat' %}</span>
+        <h2>How can I help?</h2>
+        <div class="suggestions">
+          {% if perms.infra.view_service %}<button class="suggestion" name="example" value="status" form="assistant-form" formnovalidate><strong>Service status</strong><span>What is up and what is down</span></button>{% endif %}
+          <button type="button" class="suggestion needs-js" data-fill="search "><strong>Find a device</strong><span>By name, serial number or IP</span></button>
+          {% if agent_available and perms.infra.add_device %}<button type="button" class="suggestion needs-js" data-fill="Add this device:&#10;"><strong>Add a device</strong><span>Paste a label, <code>dmidecode</code> or <code>show version</code></span></button>{% endif %}
+          {% if perms.infra.change_device and perms.infra.view_rack %}<button type="button" class="suggestion needs-js" data-fill="move SRV-01 #1 U7"><strong>Move in a rack</strong><span><code>move SRV-01 #1 U7</code></span></button>{% endif %}
         </div>
+        {% if diagnostic_available %}<p class="muted">Diagnostics example: “What happened on SRV-01 over the last hour?”</p>{% endif %}
+      </div>
+      {% endif %}
+      {% if answered %}
+      <div class="msg-answer">
+        <span class="avatar" aria-hidden="true">{% include 'infra/_icon.html' with name='chat' %}</span>
+        <div class="answer-body">
+        {% if agent_result %}{% include 'infra/_agent_reply.html' %}
+        {% elif diagnostic_device %}{% include 'infra/diagnostic.html' %}
+        {% elif searched %}<section class="panel"><h2>Matching devices</h2><ul class="rows stacked">
+          {% for device in results %}<li><a href="{% url 'device' device.pk %}">{{ device.name }}</a> <code>{{ device.asset_id }}</code>
+          <span>{{ device.position }}</span>
+          {% if device.serial %}<span>Serial number: <code>{{ device.serial }}</code></span>{% endif %}
+          {% if device.service_tag %}<span>Service Tag: <code>{{ device.service_tag }}</code></span>{% endif %}
+          {% for address in device.addresses.all %}<span>{% if address.ip %}IP: <code>{{ address.ip }}</code>{% endif %}{% if address.mac %}{% if address.ip %} · {% endif %}MAC: <code>{{ address.mac }}</code>{% endif %} · {{ address.role }}</span>{% endfor %}
+          </li>{% empty %}<li>No matching devices.</li>{% endfor %}</ul></section>
+          {% if show_lookup_services %}<section class="panel"><h2>Service status of the matching equipment</h2>{% include 'infra/services.html' %}</section>{% endif %}
+        {% elif show_status %}<section class="panel"><h2>Service status from the inventory</h2>{% include 'infra/services.html' %}</section>
+        {% elif approval %}<section class="panel"><h2>Proposed move</h2><p>From: {{ before }}<br>To: {{ after }}</p><form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ approval }}"><button class="button primary">Approve move</button></form></section>
         {% endif %}
-        <button class="button primary">Ask</button>
-      </form>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="composer-wrap">
       {% if error %}<p class="alert alert-danger" id="form-error" role="alert">{{ error }}</p>{% endif %}
-    </section>
-    {% if searched %}<section class="panel"><h2>Matching devices</h2><ul class="rows stacked">
-    {% for device in results %}<li><a href="{% url 'device' device.pk %}">{{ device.name }}</a> <code>{{ device.asset_id }}</code>
-    <span>{{ device.position }}</span>
-    {% if device.serial %}<span>Serial number: <code>{{ device.serial }}</code></span>{% endif %}
-    {% if device.service_tag %}<span>Service Tag: <code>{{ device.service_tag }}</code></span>{% endif %}
-    {% for address in device.addresses.all %}<span>{% if address.ip %}IP: <code>{{ address.ip }}</code>{% endif %}{% if address.mac %}{% if address.ip %} · {% endif %}MAC: <code>{{ address.mac }}</code>{% endif %} · {{ address.role }}</span>{% endfor %}
-    </li>{% empty %}<li>No matching devices.</li>{% endfor %}</ul></section>{% endif %}
-    {% if show_lookup_services %}<section class="panel"><h2>Service status of the matching equipment</h2>{% include 'infra/services.html' %}</section>{% endif %}
-    {% if show_status %}<section class="panel"><h2>Service status from the inventory</h2>{% include 'infra/services.html' %}</section>{% endif %}
-    {% if approval %}<section class="panel"><h2>Proposed move</h2><p>From: {{ before }}<br>To: {{ after }}</p><form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ approval }}"><button class="button primary">Approve move</button></form></section>{% endif %}
+      <form method="post" id="assistant-form" class="composer"{% if photo_available %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
+        {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
+        {% if conversation %}<input type="hidden" name="conversation" value="{{ conversation.pk }}">{% endif %}
+        <label for="question" class="visually-hidden">Question or command</label>
+        <textarea id="question" name="question" rows="2"{% if not photo_available %} required{% endif %} maxlength="{{ question_limit }}" placeholder="{% if agent_available %}Ask, or paste a label or command output…{% else %}search, status or move…{% endif %}" aria-describedby="question-help{% if error %} form-error{% endif %}">{{ question }}</textarea>
+        <div class="composer-bar">
+          {% if photo_available %}<label class="composer-tool">{% include 'infra/_icon.html' with name='upload' %}Photo<input type="file" class="visually-hidden" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" aria-describedby="photo-help"></label>{% endif %}
+          {% if mac_lookup_available %}<label class="composer-tool"><input type="checkbox" name="mac_lookup" value="1" aria-describedby="mac-lookup-help">Look up vendors of the MAC addresses online</label>{% endif %}
+          {% if diagnostic_available %}<label class="composer-tool"><input type="checkbox" name="mode" value="diagnostic" aria-describedby="diagnostic-help"{% if diagnostic_selected %} checked{% endif %}>Local diagnostics</label>{% endif %}
+          <button class="button primary composer-send">Send</button>
+        </div>
+      </form>
+      <details class="composer-notes">
+        <summary id="question-help">Do not enter passwords, keys or tokens.{% if agent_available %} Changes are saved only when you approve them.{% endif %}</summary>
+        {% if agent_available %}<p>Your text and the records the assistant looks up are sent to the configured model.</p>{% endif %}
+        {% if photo_available %}<p id="photo-help">The browser makes large photos smaller before sending. The model's reading is shown with the answer.</p>{% endif %}
+        {% if mac_lookup_available %}<p id="mac-lookup-help">MAC lookup, this question only: the first half of each MAC address from your text is sent to api.macvendors.com; random (locally administered) addresses are not.</p>{% endif %}
+        {% if diagnostic_available %}<p id="diagnostic-help">Diagnostics checks the state and history of one device. Give its identifier and a time window. Read-only.</p>{% endif %}
+      </details>
+    </div>
   </div>
-  <aside class="assistant-examples" aria-labelledby="examples-title">
-    <h2 id="examples-title">Quick actions</h2>
-    {% if perms.infra.view_service %}<button class="button" name="example" value="status" form="assistant-form" formnovalidate>Show service status <code>status</code></button>{% endif %}
-    <p class="muted">Find a device with <code>search</code> followed by a name, serial number or IP address.</p>
-    {% if diagnostic_available %}
-    <p class="muted">Diagnostics example: “What happened on SRV-01 over the last hour?”</p>
-    {% endif %}
-    {% if agent_available and perms.infra.add_device %}<p class="muted">Paste the output of <code>dmidecode -t system</code>, <code>show version</code> or a label and ask “add this device”. You get a card to check and save.</p>{% endif %}
-    {% if perms.infra.change_device and perms.infra.view_rack %}<p class="muted"><code>move SRV-01 #1 U7</code> prepares a rack move for approval.</p>{% endif %}
-    {% if perms.infra.view_service %}<a href="{% url 'availability' %}">Availability</a>{% endif %}
-  </aside>
 </div>

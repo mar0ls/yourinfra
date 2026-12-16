@@ -8,6 +8,8 @@ from typing import Literal, overload
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
+from .crypto import UnreadableSecret, unseal
+from .models import AssistantSettings
 from .transport import request_json
 
 PROMPT_VERSION = 'action-v1'
@@ -67,29 +69,58 @@ def validated(action):
     return action
 
 
-def model_config():
+def environment_values():
+    provider = os.getenv('YOURINFRA_AI', '') or 'off'
+    token = {'vllm': 'YOURINFRA_VLLM_TOKEN', 'openai': 'OPENAI_API_KEY'}.get(provider)
+    return {'provider': provider, 'model': os.getenv('YOURINFRA_MODEL', ''), 'url': os.getenv('YOURINFRA_AI_URL', ''),
+            'token': os.getenv(token, '') if token else '', 'agent': os.getenv('YOURINFRA_AGENT') == '1',
+            'vision_model': os.getenv('YOURINFRA_VISION_MODEL', '')}
+
+
+def current_values():
+    """The settings saved in the application, or else the environment."""
+    saved = AssistantSettings.objects.filter(pk=1).first()
+    if saved is None:
+        return environment_values()
+    token = ''
+    if saved.provider == 'openai':
+        token = os.getenv('OPENAI_API_KEY', '')  # the cloud key and consent stay with the environment
+    elif saved.token:
+        try:
+            token = unseal(saved.token)
+        except UnreadableSecret:
+            raise ValueError('The stored API token cannot be read with this secret key. Enter it again.') from None
+    return {'provider': saved.provider, 'model': saved.model, 'url': saved.url, 'token': token,
+            'agent': saved.agent, 'vision_model': saved.vision_model}
+
+
+def cloud_allowed():
+    return os.getenv('YOURINFRA_ALLOW_CLOUD') == '1'
+
+
+def model_config(values=None):
     """(provider, model, endpoint, token), None when off. Raises ValueError with the reason."""
-    provider = os.getenv('YOURINFRA_AI', 'off')
-    model = os.getenv('YOURINFRA_MODEL', '')
-    if provider in ('', 'off'):
+    values = values or current_values()
+    provider, model = values['provider'], values['model']
+    if provider == 'off':
         return None
     options = {
-        'ollama': ('http://127.0.0.1:11434', '/api/chat', ''),
-        'vllm': ('http://127.0.0.1:8000', '/v1/chat/completions', os.getenv('YOURINFRA_VLLM_TOKEN', '')),
-        'openai': ('https://api.openai.com', '/v1/chat/completions', os.getenv('OPENAI_API_KEY', '')),
+        'ollama': ('http://127.0.0.1:11434', '/api/chat'),
+        'vllm': ('http://127.0.0.1:8000', '/v1/chat/completions'),
+        'openai': ('https://api.openai.com', '/v1/chat/completions'),
     }
     if provider not in options:
         raise ValueError('YOURINFRA_AI must be off, ollama, vllm or openai.')
     if not model:
-        raise ValueError('YOURINFRA_MODEL is not set.')
-    default, path, token = options[provider]
-    configured = os.getenv('YOURINFRA_AI_URL', '')
+        raise ValueError('The model name is not set (YOURINFRA_MODEL).')
+    default, path = options[provider]
+    token, configured = values['token'], values['url']
     if provider == 'openai':
         # Refused rather than ignored: records meant for a local server must not go to the cloud.
         if configured:
             raise ValueError('YOURINFRA_AI=openai always means api.openai.com. For vLLM or another '
                              'OpenAI-compatible server set YOURINFRA_AI=vllm.')
-        if os.getenv('YOURINFRA_ALLOW_CLOUD') != '1' or not token:
+        if not cloud_allowed() or not token:
             raise ValueError('OpenAI needs YOURINFRA_ALLOW_CLOUD=1 and OPENAI_API_KEY.')
     base = (configured or default).rstrip('/')
     if provider == 'vllm':
@@ -101,7 +132,7 @@ def model_config():
         parsed = None
     if not parsed or parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username \
             or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError('YOURINFRA_AI_URL must be a plain http:// or https:// address.')
+        raise ValueError('The server address must be a plain http:// or https:// address (YOURINFRA_AI_URL).')
     return provider, model, base + path, token
 
 
@@ -197,10 +228,11 @@ def model_action(question):
 
 
 def diagnostic_config():
-    if os.getenv('YOURINFRA_AGENT') != '1' or os.getenv('YOURINFRA_AI') != 'ollama':
-        return None
     try:
-        config = model_config()
+        values = current_values()
+        if not values['agent'] or values['provider'] != 'ollama':
+            return None
+        config = model_config(values)
         if config and urlsplit(config[2]).hostname in ('127.0.0.1', '::1'):
             return config
     except ValueError:
@@ -236,19 +268,18 @@ def diagnostic_action(config, question, stage):
 
 def agent_config():
     """The model for the agent, which reads the inventory. A cloud provider still needs YOURINFRA_ALLOW_CLOUD."""
-    if os.getenv('YOURINFRA_AGENT') != '1':
-        return None
     try:
-        return model_config()
+        values = current_values()
+        return model_config(values) if values['agent'] else None
     except ValueError:
         return None
 
 
 def vision_config():
-    """The agent's provider with YOURINFRA_VISION_MODEL, a model that reads photos, or None."""
+    """The agent's provider with the model that reads photos, or None."""
     config = agent_config()
-    model = os.getenv('YOURINFRA_VISION_MODEL', '')
-    if not config or not model:
+    model = current_values()['vision_model'] if config else ''
+    if not model:
         return None
     provider, _, url, token = config
     return provider, model, url, token

@@ -6,10 +6,10 @@ from django.contrib.auth.signals import user_logged_in, user_logged_out, user_lo
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models.signals import post_save, pre_delete
 
-from .models import Address, ApiToken, AuditEntry, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan
+from .models import Address, ApiToken, AssistantSettings, AuditEntry, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan
 from .throttle import client_address
 
-AUDITED = (Address, ApiToken, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan)
+AUDITED = (Address, ApiToken, AssistantSettings, Device, NetworkLink, NetworkPort, Rack, Service, Subnet, Vlan)
 # Written by the monitor sync on every run; not an edit by anyone.
 MEASURED_FIELDS = {'phase', 'last_seen', 'latency_ms'}
 

@@ -1,0 +1,30 @@
+{% extends 'infra/base.html' %}
+{% block title %}Assistant settings · YourInfra{% endblock %}
+{% block body %}
+<div class="page-head"><div><h1>Assistant settings</h1><p class="subtitle">The language model behind the assistant.</p></div></div>
+<p class="alert">{% if saved %}These settings are saved in the application and override the <code>YOURINFRA_AI…</code> environment variables.{% else %}The values come from the environment. Saving here overrides them.{% endif %}</p>
+{% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+{% for message in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ message }}</p>{% endfor %}
+{% if test_message %}<p class="alert {% if tested %}alert-success{% else %}alert-danger{% endif %}" role="status">{% if tested %}{% include 'infra/_icon.html' with name='check' %}{% else %}{% include 'infra/_icon.html' with name='alert' %}{% endif %}<span>{{ test_message }} Nothing was saved.</span></p>{% endif %}
+<form method="post" class="record-form narrow" novalidate>
+  {% csrf_token %}
+  <section class="panel" aria-labelledby="server-title"><h2 id="server-title">Model server</h2>
+    <div class="form-grid single">
+      {% include 'infra/_field.html' with field=form.provider %}
+      {% include 'infra/_field.html' with field=form.model %}
+      {% include 'infra/_field.html' with field=form.url %}
+      {% include 'infra/_field.html' with field=form.new_token %}
+    </div>
+    {% if has_token %}<p class="muted">A token is stored. It is not shown, and is dropped if the server address changes.</p><label class="check">{{ form.remove_token }} {{ form.remove_token.label }}</label>{% endif %}
+    <p class="muted">OpenAI also needs <code>YOURINFRA_ALLOW_CLOUD=1</code> and <code>OPENAI_API_KEY</code> in the environment.</p>
+  </section>
+  <section class="panel" aria-labelledby="agent-title"><h2 id="agent-title">Agent</h2>
+    <label class="check">{{ form.agent }} {{ form.agent.label }}</label>
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.vision_model %}</div>
+  </section>
+  <section class="panel" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm</h2>
+    <div class="form-grid single"><div class="field"><label for="id_password">Current password</label><input type="password" name="password" id="id_password" autocomplete="current-password" required></div></div>
+  </section>
+  <div class="form-actions"><button class="button primary" name="action" value="save">Save</button><button class="button" name="action" value="test">Test connection</button>{% if saved %}<button class="button ghost" name="action" value="reset">Use environment settings</button>{% endif %}</div>
+</form>
+{% endblock %}

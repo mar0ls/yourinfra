@@ -26,9 +26,10 @@
       .then(function (html) {
         content.innerHTML = html;
         loaded = true;
-        // Show the new answer from its start, not wherever the previous one was scrolled to.
-        var answer = content.querySelector('.agent-reply, [role=alert]');
-        if (answer) answer.scrollIntoView({block: 'start'});
+        // Show the last question and its answer, not wherever the previous one was scrolled to.
+        var questions = content.querySelectorAll('.msg-user');
+        var target = content.querySelector('.composer-wrap [role=alert]') || questions[questions.length - 1];
+        if (target) target.scrollIntoView({block: 'start'});
       })
       .catch(function (error) { loaded = false; showError(error instanceof TypeError ? failure : error.message); })
       .finally(function () { content.removeAttribute('aria-busy'); });

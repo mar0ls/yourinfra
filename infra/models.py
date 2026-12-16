@@ -398,3 +398,37 @@ class TwoFactor(models.Model):
 class RecoveryCode(models.Model):
     two_factor = models.ForeignKey(TwoFactor, on_delete=models.CASCADE, related_name='recovery_codes')
     code_hash = models.CharField(max_length=64)
+
+
+class AssistantSettings(models.Model):
+    """The model connection saved in the application. The one row overrides the environment."""
+    provider = models.CharField('Provider', max_length=10, default='off',
+                                choices=[('off', 'No model'), ('ollama', 'Ollama'),
+                                         ('vllm', 'vLLM or another OpenAI-compatible server'), ('openai', 'OpenAI')])
+    model = models.CharField('Model', max_length=200, blank=True)
+    url = models.CharField('Server address', max_length=300, blank=True)
+    token = models.TextField(blank=True, editable=False)  # encrypted, see infra.crypto
+    agent = models.BooleanField('Agent', default=False)
+    vision_model = models.CharField('Model for photos', max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = 'assistant settings'
+        verbose_name_plural = 'assistant settings'
+
+    def __str__(self):
+        parts = [self.get_provider_display(), self.model, self.url, 'agent' if self.agent else '']
+        return ', '.join(part for part in parts if part)
+
+
+class Conversation(models.Model):
+    """One assistant chat of an account: the questions and short answers, not the cards."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='conversations')
+    title = models.CharField(max_length=80)
+    turns = models.JSONField(default=list)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated', '-pk']
+
+    def __str__(self):
+        return self.title

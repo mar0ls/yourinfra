@@ -3,7 +3,7 @@ from django.contrib.auth.views import LogoutView
 from django.urls import path
 from django.views.generic import RedirectView
 
-from . import accounts_views, api_views, audit_views, device_parts_views as parts, export_views, inventory_views
+from . import accounts_views, api_views, assistant_views, audit_views, device_parts_views as parts, export_views, inventory_views
 from . import dhcp_views, removal_views, token_views
 from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView, login_code, two_factor_settings
@@ -57,6 +57,7 @@ urlpatterns = [
     path('racks/<int:pk>/edit/', inventory_views.rack_edit, name='rack_edit'),
     path('racks/<int:pk>/delete/', removal_views.rack_delete, name='rack_delete'),
     path('assistant/', views.assistant, name='assistant'),
+    path('assistant/settings/', assistant_views.assistant_settings, name='assistant_settings'),
     path('assistant/apply/', views.apply_move, name='apply_move'),
     path('assistant/proposal/', views.apply_proposal, name='apply_proposal'),
     path('import/', views.import_csv, name='import_csv'),

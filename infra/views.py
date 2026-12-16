@@ -25,7 +25,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from qrcode.image.svg import SvgPathImage
 
 from . import attention
-from . import agent, macvendor
+from . import agent, conversations, macvendor
 from .assistant import (ModelError, agent_config, config_problem, diagnostic_action, diagnostic_config, direct_action,
                         model_action, validated, vision_config)
 from .changes import note_change
@@ -44,8 +44,6 @@ IPAM_INLINE_LIMIT = 500
 TOPOLOGY_PERMISSIONS = ('infra.view_device', 'infra.view_networkport', 'infra.view_networklink')
 DIAGNOSTIC_FOLLOWUP_SALT = 'infra.diagnostic-followup.v1'
 DIAGNOSTIC_FOLLOWUP_MAX_AGE = 15 * 60
-ASSISTANT_THREAD_SESSION_KEY = 'assistant_thread'
-ASSISTANT_THREAD_MAX_TURNS = 20
 QUESTION_LIMIT = 500
 AGENT_QUESTION_LIMIT = 4000  # room for pasted command output
 
@@ -408,9 +406,8 @@ def assistant(request):
                'mac_lookup_available': bool(agent_model) and macvendor.enabled(),
                'model_problem': config_problem()}
     status = 200
-    if request.method == 'POST' and request.POST.get('clear_history') == '1':
-        request.session[ASSISTANT_THREAD_SESSION_KEY] = []
-    elif request.method == 'POST':
+    if request.method == 'POST' and not conversations.manage(request):
+        conversation = conversations.current(request)
         example = 'status' if request.POST.get('example') == 'status' else None
         question = example or request.POST.get('question', '').strip()
         photo = request.FILES.get('photo') if agent_model and not example else None
@@ -432,7 +429,7 @@ def assistant(request):
             else:
                 asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
                 online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
-                result = agent.run(agent_model, request.user, asked, request.session.get(ASSISTANT_THREAD_SESSION_KEY, []),
+                result = agent.run(agent_model, request.user, asked, conversation.turns if conversation else [],
                                    online=online, photo_text=text, written=question)
                 result['photo_text'] = text
                 agent.keep_cards(request.session, result['proposals'])
@@ -487,18 +484,14 @@ def assistant(request):
                 else:
                     context['error'] = 'The question could not be interpreted. Try one of the commands below.'
                 status = 400
-        thread = request.session.get(ASSISTANT_THREAD_SESSION_KEY, [])
-        asked = question[:500]
-        summary = assistant_turn_summary(context)
-        # A browser refresh resubmits the last POST; treat an identical repeat
-        # of the immediately preceding turn as that refresh, not a new entry.
-        if not thread or thread[-1]['question'] != asked or thread[-1]['summary'] != summary:
-            now = timezone.now()
-            thread.append({'question': asked, 'timestamp': now.isoformat(),
-                           'display_time': timezone.localtime(now).strftime('%Y-%m-%d %H:%M'),
-                           'summary': summary, 'agent': 'agent_result' in context})
-            request.session[ASSISTANT_THREAD_SESSION_KEY] = thread[-ASSISTANT_THREAD_MAX_TURNS:]
-    context['thread'] = request.session.get(ASSISTANT_THREAD_SESSION_KEY, [])
+        conversations.add_turn(request, conversation, question[:500], assistant_turn_summary(context),
+                               'agent_result' in context)
+        context['answered'] = True
+        if status == 200 and not context.get('error'):
+            context['question'] = ''
+    conversation = conversations.owned(request, request.session.get(conversations.CURRENT_KEY))
+    context.update(conversation=conversation, thread=conversation.turns if conversation else [],
+                   conversations=request.user.conversations.defer('turns'))
     return render(request, 'infra/_assistant_body.html' if in_panel else 'infra/assistant.html', context, status=status)
 
 

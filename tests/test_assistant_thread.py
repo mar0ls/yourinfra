@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 
-from infra.models import Device
+from infra.models import Conversation, Device
 
 
 class AssistantThreadHistory(TestCase):
@@ -44,7 +44,7 @@ class AssistantThreadHistory(TestCase):
     def test_history_is_capped_so_it_cannot_grow_without_bound(self):
         for i in range(30):
             self.client.post('/assistant/', {'question': f'search LAB-0{i % 10}'})
-        self.assertEqual(len(self.client.session['assistant_thread']), 20)
+        self.assertEqual(len(Conversation.objects.get().turns), 20)
 
     def test_a_bare_page_load_with_no_questions_asked_shows_no_history_section(self):
         response = self.client.get('/assistant/')
@@ -54,10 +54,10 @@ class AssistantThreadHistory(TestCase):
         # A browser reload after a POST resubmits the form; this must not double the history.
         self.client.post('/assistant/', {'question': 'search LAB-01'})
         self.client.post('/assistant/', {'question': 'search LAB-01'})
-        self.assertEqual(len(self.client.session['assistant_thread']), 1)
+        self.assertEqual(len(Conversation.objects.get().turns), 1)
 
     def test_asking_the_same_question_again_later_after_something_else_does_add_a_new_entry(self):
         self.client.post('/assistant/', {'question': 'search LAB-01'})
         self.client.post('/assistant/', {'question': 'status'})
         self.client.post('/assistant/', {'question': 'search LAB-01'})
-        self.assertEqual(len(self.client.session['assistant_thread']), 3)
+        self.assertEqual(len(Conversation.objects.get().turns), 3)
