@@ -2,7 +2,15 @@
   <img src="docs/img/logo.png" alt="YourInfra" width="600">
 </p>
 
-<p align="center">Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site.</p>
+<p align="center"><strong>Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site.</strong></p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/manual/yourinfra-manual.pdf">Manual</a> ·
+  <a href="#connecting-a-model">Connect a model</a> ·
+  <a href="#api">API</a> ·
+  <a href="#configuration">Configuration</a>
+</p>
 
 <p align="center">
   <a href="https://github.com/mar0ls/yourinfra/actions/workflows/ci.yml"><img src="https://github.com/mar0ls/yourinfra/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -46,19 +54,27 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 
 ## Features
 
-- Devices with IP and MAC addresses, warranty date, management URL, notes and a change timeline.
-- Racks with front and rear elevation; free units link to "add device here", and a search across racks finds room for a given height.
-- Ports and cables between devices, VLANs, and IP networks with reserved ranges, address counts and the first available address.
-- Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, vendor, model, location, IP, MAC, rack or network.
-- CSV import with a preview and CSV or JSON export, from the application; the CSV carries rack position, warranty, notes and a MAC.
-- A JSON API with per-user tokens, created on the API tokens page. Discovery from DHCP leases (command or reviewed upload), LLDP and Proxmox VE.
-- Printable QR labels for a whole rack; a phone can scan barcodes into the search and identifier fields.
-- Port ranges such as `ether[1-24]`, dated notes added from the device page, moving a device by picking a free unit on the rack view.
-- Accounts, permissions and the audit log edited in the application.
-- Two-factor sign-in with an authenticator app and recovery codes, optional or required for everyone.
-- Sign-in, API and request limits, and backups encrypted with a passphrase.
-- An overview that points out expired warranties, duplicate addresses, devices without a location and ports without a cable, with an optional ntfy or e-mail digest.
-- Optional service state from an external monitor and an optional assistant.
+| | |
+| --- | --- |
+| **Inventory** | Devices with IP and MAC addresses, warranty, management URL, notes and a change timeline. Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, vendor, model, location, address, rack or network. |
+| **Racks** | Front and rear elevation, free units that open the device form, a search for room of a given height, printable QR labels. |
+| **Network** | Ports and cables, VLANs, IP networks with reserved ranges, address counts and the first available address. |
+| **Data in and out** | CSV import with a preview, CSV and JSON export, a JSON API with per-user tokens. Discovery from DHCP leases, LLDP and Proxmox VE. |
+| **Operations** | Overview of expired warranties, duplicate addresses, missing locations and uncabled ports, with an ntfy or e-mail digest. Service state from an external monitor. |
+| **Access** | Accounts, permissions and an audit log in the application, two-factor sign-in, rate limits, encrypted backups. |
+| **Assistant** | Optional. With a local model it turns pasted output or a photo of a label into a card that you check and save. |
+
+## Quick start
+
+```sh
+docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
+  -e YOURINFRA_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
+  -v yourinfra-data:/data \
+  mar0ls/yourinfra:0.2.1
+docker exec -it yourinfra python manage.py createsuperuser
+```
+
+Open <http://127.0.0.1:8000/>. This is enough for a try-out; for a lasting installation keep the key, as below.
 
 ## Docker
 
@@ -68,7 +84,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.0
+  mar0ls/yourinfra:0.2.1
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -77,7 +93,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.2.0
+    image: mar0ls/yourinfra:0.2.1
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -93,6 +109,19 @@ services:
       YOURINFRA_RATE_LIMIT: ${YOURINFRA_RATE_LIMIT:-}
       YOURINFRA_API_RATE_LIMIT: ${YOURINFRA_API_RATE_LIMIT:-}
       YOURINFRA_ASSISTANT_RATE_LIMIT: ${YOURINFRA_ASSISTANT_RATE_LIMIT:-}
+      # Model for the assistant, set in .env (README, "Connecting a model"); empty means none.
+      YOURINFRA_AI: ${YOURINFRA_AI:-}
+      YOURINFRA_MODEL: ${YOURINFRA_MODEL:-}
+      YOURINFRA_AI_URL: ${YOURINFRA_AI_URL:-}
+      YOURINFRA_VLLM_TOKEN: ${YOURINFRA_VLLM_TOKEN:-}
+      YOURINFRA_AGENT: ${YOURINFRA_AGENT:-}
+      YOURINFRA_VISION_MODEL: ${YOURINFRA_VISION_MODEL:-}
+      YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
+      YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
 
@@ -370,9 +399,37 @@ Every error is a JSON object with `detail`; a validation error names the field, 
 
 ## Assistant
 
-Without a model it understands `search ABC1234`, `status` and `move LAB-01 #1 U7` (`#1` is the rack ID). A move is saved only after approval.
+Without a model it understands `search <text>`, `status` and `move SRV-01 #1 U7` (`#1` is the rack ID). A move is saved only after approval.
 
-To use a model set `YOURINFRA_AI` (`ollama`, `vllm` or `openai`) and `YOURINFRA_MODEL`. `YOURINFRA_AI_URL` overrides the local address for Ollama and vLLM; vLLM can use `YOURINFRA_VLLM_TOKEN`. OpenAI needs `YOURINFRA_ALLOW_CLOUD=1` and `OPENAI_API_KEY`. Without the agent, the model turns the typed question into one of the commands above; only the question is sent to it, not inventory data.
+### Connecting a model
+
+| `YOURINFRA_AI` | Server | `YOURINFRA_AI_URL` default | Token |
+| --- | --- | --- | --- |
+| `ollama` | Ollama, native API | `http://127.0.0.1:11434` | none |
+| `vllm` | vLLM or another server with the OpenAI chat completions API | `http://127.0.0.1:8000` | `YOURINFRA_VLLM_TOKEN` |
+| `openai` | api.openai.com only | fixed | `OPENAI_API_KEY`, and `YOURINFRA_ALLOW_CLOUD=1` |
+
+For your own server that speaks the OpenAI API, use `vllm`, not `openai`. `YOURINFRA_MODEL` is the name the server lists at `/v1/models`. For vLLM in `.env`:
+
+```sh
+YOURINFRA_AI=vllm
+YOURINFRA_MODEL=Qwen/Qwen3-8B
+# with or without /v1
+YOURINFRA_AI_URL=http://host.docker.internal:8000
+# the value of vllm serve --api-key, if one is set
+YOURINFRA_VLLM_TOKEN=
+YOURINFRA_AGENT=1
+```
+
+Inside a container `127.0.0.1` is the container itself. Use `host.docker.internal` for a server on the Docker host (the Compose files map it; with `docker run` on Linux add `--add-host=host.docker.internal:host-gateway`), and make the server listen on an address the container can reach. Then check the connection:
+
+```sh
+docker compose exec app python manage.py check_model
+```
+
+It sends one short request and prints the address used, or the reason for the failure with the server's answer. YourInfra asks vLLM to skip the model's thinking step, and retries without the optional request fields if a server rejects them. The agent asks for up to 1500 tokens per step on top of its instructions and the records it reads, so give the model a context of at least 16k tokens.
+
+Without the agent, the model turns the typed question into one of the commands above; only the question is sent to it, not inventory data.
 
 ### Agent
 
@@ -406,7 +463,7 @@ Your text, the last few questions and answers of the conversation, and the recor
 
 **MAC vendors.** With `YOURINFRA_MAC_LOOKUP=1` the composer offers "Look up vendors of the MAC addresses online". When you tick it, for that question only, the application sends the first half of each MAC address in your text (at most ten) to `api.macvendors.com` before the model starts, and gives the vendors to the model. Locally administered addresses, such as the random ones phones use, are not sent. Answers are cached for 30 days. The model itself never reaches the internet.
 
-With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables read-only diagnostics of one device, for example "What happened on LAB-01 over the last hour?".
+With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables read-only diagnostics of one device, for example "What happened on SRV-01 over the last hour?".
 
 ## Configuration
 
@@ -434,7 +491,7 @@ With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables rea
 | `YOURINFRA_NOTIFY_EMAIL_TO`, `YOURINFRA_NOTIFY_FROM` | `notify_attention` by e-mail (comma separated recipients) |
 | `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
 | `YOURINFRA_PUBLIC_URL` | Base address used in digest links and in the QR codes of labels and field cards |
-| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant |
+| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant, see "Connecting a model" |
 | `YOURINFRA_VISION_MODEL` | Model that reads photos for the agent, on the same provider |
 | `YOURINFRA_MAC_LOOKUP` | `1` offers an online lookup of MAC vendors, per question |
 

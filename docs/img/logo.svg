@@ -10,14 +10,11 @@
   </defs>
   <rect width="1200" height="360" rx="28" fill="url(#bg)"/>
   <rect width="1200" height="360" rx="28" fill="url(#grid)"/>
-  <g transform="translate(96 76)">
-    <rect width="208" height="208" rx="40" fill="#121817" stroke="#7ee2bf" stroke-opacity=".25" stroke-width="2"/>
-    <g fill="none" stroke="#7ee2bf" stroke-width="10" stroke-linecap="round">
-      <rect x="38" y="46" width="132" height="50" rx="12"/>
-      <rect x="38" y="112" width="132" height="50" rx="12"/>
-      <path d="M64 71h14M64 137h14"/>
-      <path d="M118 71h28M118 137h28" stroke-opacity=".35"/>
-    </g>
+  <g transform="translate(96 76) scale(6.5)">
+  <rect width="32" height="32" rx="7" fill="#0b6e5f"/>
+  <path d="M9 9.5 16 16l7-6.500M16 16v8" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#fff"><circle cx="9" cy="9.500" r="3.300"/><circle cx="23" cy="9.500" r="3.300"/><circle cx="16" cy="24" r="3.300"/></g>
+  <circle cx="16" cy="16" r="2.200" fill="#7ee2bf"/>
   </g>
   <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
     <text x="352" y="196" font-size="112" font-weight="700" letter-spacing="-2" fill="#f3f7f6">Your<tspan fill="#7ee2bf">Infra</tspan></text>

@@ -9,10 +9,10 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.2.0}
+\newcommand{\appversion}{0.2.1}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
-\newcommand{\releasedate}{13 December 2026}
+\newcommand{\releasedate}{16 December 2026}
 
 \definecolor{teal}{HTML}{0B6E5F}
 \definecolor{ink}{HTML}{15201D}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.0
+  mar0ls/yourinfra:0.2.1
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,9 +112,10 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.2.0
+    image: mar0ls/yourinfra:0.2.1
     restart: unless-stopped
     ports:
+      # Reachable from this host only; see README, "Network access", before opening it up.
       - "${YOURINFRA_BIND:-127.0.0.1}:8000:8000"
     environment:
       YOURINFRA_SECRET_KEY: ${YOURINFRA_SECRET_KEY:?Set YOURINFRA_SECRET_KEY in .env}
@@ -127,6 +128,19 @@ services:
       YOURINFRA_RATE_LIMIT: ${YOURINFRA_RATE_LIMIT:-}
       YOURINFRA_API_RATE_LIMIT: ${YOURINFRA_API_RATE_LIMIT:-}
       YOURINFRA_ASSISTANT_RATE_LIMIT: ${YOURINFRA_ASSISTANT_RATE_LIMIT:-}
+      # Model for the assistant, set in .env (README, "Connecting a model"); empty means none.
+      YOURINFRA_AI: ${YOURINFRA_AI:-}
+      YOURINFRA_MODEL: ${YOURINFRA_MODEL:-}
+      YOURINFRA_AI_URL: ${YOURINFRA_AI_URL:-}
+      YOURINFRA_VLLM_TOKEN: ${YOURINFRA_VLLM_TOKEN:-}
+      YOURINFRA_AGENT: ${YOURINFRA_AGENT:-}
+      YOURINFRA_VISION_MODEL: ${YOURINFRA_VISION_MODEL:-}
+      YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
+      YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
 
@@ -281,13 +295,13 @@ restore under another key, two-factor sign-in accepts only recovery codes until 
 
 After signing in you see the overview. The top bar holds search, the assistant and \ui{Add device}. The sidebar
 leads to \ui{Overview}, \ui{Devices}, \ui{Racks}, \ui{Networks}, \ui{Availability}, \ui{Assistant},
-\ui{CSV import}, \ui{Accounts} and \ui{Audit log} when the account has the permissions for them, and, for staff
-accounts, \ui{Administration}. At its foot are \ui{Change password}, \ui{Two-factor sign-in}, the theme
+\ui{DHCP sync}, \ui{CSV import}, \ui{Export}, \ui{Accounts} and \ui{Audit log} when the account has the permissions
+for them, and, for staff accounts, \ui{Django admin}. At its foot are \ui{Change password}, \ui{Two-factor sign-in}, the theme
 switch and \ui{Sign out}. You only see the items your permissions allow (section~\ref{sec:permissions}).
 
-\shot{overview}{Overview: counts, services that need attention, upkeep, racks and recent changes.}
+\shot{overview}{Overview: counts, services that need attention, pending actions, racks and recent changes.}
 
-\ui{Upkeep} lists duplicate IP addresses and warranties that have ended or end within 90 days. An empty
+\ui{Action required} lists duplicate IP addresses and warranties that have ended or end within 90 days. An empty
 inventory shows the first steps instead.
 
 \subsection{Search}
@@ -631,7 +645,7 @@ Set \texttt{YOURINFRA\_PROXMOX\_URL}, \texttt{YOURINFRA\_PROXMOX\_TOKEN} and
 by MAC address, then by the asset ID \texttt{PVE-<vmid>}, then by name; unmatched guests become new devices.
 
 \begin{note}
-Compose passes only the variables listed in \texttt{docker-compose.yml}. Add the monitor, Proxmox or assistant
+Compose passes only the variables listed in \texttt{docker-compose.yml}. Add the monitor or Proxmox
 variables to its \texttt{environment} section, or give them to the command with
 \texttt{docker compose exec -e NAME=value}.
 \end{note}
@@ -663,7 +677,7 @@ Open it from the top bar or the sidebar. Without a language model it understands
 \toprule
 Command & Result \\
 \midrule
-\texttt{search ABC1234} & Finds devices. \\
+\texttt{search SRV-01} & Finds devices. \\
 \texttt{status} & Shows service states. \\
 \texttt{move SRV-04 R1 U7} & Proposes a move; the rack can also be given as \texttt{\#1}, its ID. \\
 \bottomrule
@@ -671,10 +685,42 @@ Command & Result \\
 
 Nothing changes until you click \ui{Approve move}, within ten minutes.
 
-An administrator can connect a model with \texttt{YOURINFRA\_AI} (\texttt{ollama}, \texttt{vllm} or
-\texttt{openai}) and \texttt{YOURINFRA\_MODEL}. The question you type is then sent to that model; inventory data
-is not. A cloud model also needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. With a local
-Ollama and \texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state and history of one device.
+\subsection{Connecting a model}\label{sec:model}
+
+An administrator sets \texttt{YOURINFRA\_AI} and \texttt{YOURINFRA\_MODEL}:
+
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\texttt{YOURINFRA\_AI} & Server \\
+\midrule
+\texttt{ollama} & Ollama, by default at \texttt{http://127.0.0.1:11434}. \\
+\texttt{vllm} & vLLM or another server with the OpenAI chat completions API, by default at
+\texttt{http://127.0.0.1:8000}. A token goes into \texttt{YOURINFRA\_VLLM\_TOKEN}. \\
+\texttt{openai} & api.openai.com only. Needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. \\
+\bottomrule
+\end{tabularx}
+
+For your own server that speaks the OpenAI API, use \texttt{vllm}. \texttt{YOURINFRA\_AI\_URL} sets its address,
+with or without \texttt{/v1}, and \texttt{YOURINFRA\_MODEL} is the name it lists at \texttt{/v1/models}:
+
+\begin{lstlisting}
+YOURINFRA_AI=vllm
+YOURINFRA_MODEL=Qwen/Qwen3-8B
+YOURINFRA_AI_URL=http://host.docker.internal:8000
+YOURINFRA_AGENT=1
+\end{lstlisting}
+
+From a container, reach a server on the Docker host by the name \texttt{host.docker.internal}; the address
+\texttt{127.0.0.1} there means the container itself. Check the connection with:
+
+\begin{lstlisting}
+docker compose exec app python manage.py check_model
+\end{lstlisting}
+
+It prints the address used, or why the request failed. The agent needs a model context of at least 16k tokens.
+
+Without the agent, the typed question is sent to the model and inventory data is not. With a local Ollama and
+\texttt{YOURINFRA\_AGENT=1}, \ui{Local diagnostics} reports the state and history of one device.
 
 \subsection{Agent}
 
@@ -717,7 +763,7 @@ local (Ollama or vLLM) unless sending inventory records to a cloud provider is a
 \ui{API tokens}, at the foot of the sidebar, lists your tokens and revokes them. With the permission
 \perm{add\_apitoken} it also creates one, valid for 30, 90 or 365 days or without expiry, after asking for your
 password. The token is shown once and has your permissions; only its hash is stored. A new password for the
-account revokes its tokens; other accounts' tokens are deleted in \ui{Administration}. A token does not ask for a
+account revokes its tokens; other accounts' tokens are deleted in \ui{Django admin}. A token does not ask for a
 second factor, so keep it like a password.
 
 \shot[0.8\linewidth]{tokens}{A new token, shown once.}
@@ -797,7 +843,7 @@ everywhere and revokes its API tokens. For an account that has lost its authenti
 permissions to manage accounts can be given on the same page, and the audit log says what an account edit
 changed.
 
-Everything can be done without \ui{Administration}. It remains for staff accounts, for example to remove another
+Everything can be done without \ui{Django admin}. It remains for staff accounts, for example to remove another
 account's API token.
 
 \subsection{Permissions}\label{sec:permissions}
@@ -867,7 +913,7 @@ docker compose exec app python manage.py reset_2fa alex
 
 \shot[0.9\linewidth]{audit-log}{The audit log, filtered to changes made in the application.}
 
-The audit log at \ui{Audit log}, also available in \ui{Administration}, records who created, changed or removed a
+The audit log at \ui{Audit log}, also available in \ui{Django admin}, records who created, changed or removed a
 device, address, rack, port, cable, network, VLAN, service, account or API token, and whether it happened in the
 browser, through the API or by a command. It cannot be edited. It names the record, not the old and new values;
 those are on the device timeline. Filter it by account or record, source, action, record type and dates; entries
@@ -927,6 +973,11 @@ code was already used; wait for the next one. \\
 No copy buttons & The page is opened over plain HTTP from another computer. \\
 States show ``Stale data'' & The synchronisation is not running, or runs less often than every three check
 intervals. \\
+The assistant says ``The model is not used'' & The message names the setting that is missing or wrong. \\
+The model server answered HTTP 401, 404 or 400 & Run \texttt{check\_model}. 401 is the token, 404 the address or the
+model name; for 400 the server's answer is in the log, often a context that is too small. \\
+The model could not be reached & The server is down, listens only on \texttt{127.0.0.1} of its host, or
+\texttt{YOURINFRA\_AI\_URL} points at the container itself. \\
 \bottomrule
 \end{tabularx}
 
@@ -960,7 +1011,9 @@ YOURINFRA\_SMTP\_HOST, \_PORT, \_USER, \_PASSWORD, \_TLS, \_SSL & SMTP for the d
 YOURINFRA\_PUBLIC\_URL & Base address in digest links and printed QR codes \\
 YOURINFRA\_AI, YOURINFRA\_MODEL, YOURINFRA\_AI\_URL & Language model \\
 YOURINFRA\_VLLM\_TOKEN, OPENAI\_API\_KEY, YOURINFRA\_ALLOW\_CLOUD & Model credentials and cloud consent \\
-YOURINFRA\_AGENT & \texttt{1} enables local diagnostics \\
+YOURINFRA\_AGENT & \texttt{1} enables the agent and, with a local Ollama, diagnostics \\
+YOURINFRA\_VISION\_MODEL & Model that reads photos \\
+YOURINFRA\_MAC\_LOOKUP & \texttt{1} offers an online lookup of MAC vendors \\
 YOURINFRA\_DEBUG & Development only; never on a network \\
 \bottomrule
 \end{longtable}
