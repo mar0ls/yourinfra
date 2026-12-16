@@ -2,7 +2,7 @@ import hashlib
 import json
 import socket
 import ssl
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
@@ -48,8 +48,12 @@ def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, he
     handlers = [ProxyHandler({}), NoRedirect()]
     if fingerprint:
         handlers.append(_PinnedHTTPSHandler(fingerprint))
-    with build_opener(*handlers).open(request, timeout=timeout) as response:
-        body = response.read(max_bytes + 1)
+    try:
+        with build_opener(*handlers).open(request, timeout=timeout) as response:
+            body = response.read(max_bytes + 1)
+    except HTTPException as exc:
+        # Not an OSError, so callers would miss it.
+        raise URLError(f'Invalid HTTP exchange: {type(exc).__name__}') from None
     if len(body) > max_bytes:
         raise ValueError('Upstream body limit exceeded')
     try:
@@ -66,3 +70,5 @@ def request_text(url, *, timeout=5, max_bytes=1024):
             return response.status, response.read(max_bytes).decode('utf-8', 'replace')
     except HTTPError as exc:
         return exc.code, ''
+    except HTTPException as exc:
+        raise URLError(f'Invalid HTTP exchange: {type(exc).__name__}') from None

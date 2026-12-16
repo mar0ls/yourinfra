@@ -19,7 +19,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count
 
 from . import macvendor
-from .assistant import model_reply, vision_config
+from .assistant import ModelError, ReplyError, model_reply, parse_reply, vision_config
 from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
 from .ipam import address_capacity, free_addresses, occupants_by_network, reservation_ranges
@@ -53,6 +53,8 @@ PHOTO_LABELS = {
 EVIDENCE_FIELDS = ('model', 'serial', 'service_tag', 'mac')
 # A finish that claims a proposal the turn did not make, in the languages the prompt is likely to be answered in.
 CLAIMED_PROPOSAL = re.compile(r'propos|zapropon|przygotow|dodał|added|saved|zapisa', re.I)
+# A small model writes "ip=192.0.2.5" or "serial: X" as the query.
+FIELD_PREFIX = re.compile(r'\A\s*(?:ip|mac|serial|service[ _]tag|asset[ _]id|name|vendor|model)\s*[=:]\s*', re.I)
 IPV4_TEXT = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 
 
@@ -69,13 +71,6 @@ class Seen(str):
         seen.photo_text = photo_text
         seen.written = written
         return seen
-
-
-def parse_reply(content):
-    """The JSON object of a model reply, also when the model wrapped it in a Markdown code block."""
-    text = content.strip()
-    fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', text, re.S)
-    return json.loads(fenced[1] if fenced else text)
 
 
 def resolve_rack(ident):
@@ -187,7 +182,7 @@ def device_summary(device):
 def search_devices(user, args, seen=''):
     if not isinstance(args.get('query'), str):
         raise ToolError('query is one string, such as an IP, a MAC or a serial number. Search one value per call.')
-    query = clean_query(args['query'])
+    query = clean_query(FIELD_PREFIX.sub('', args['query']))
     if not query:
         raise ToolError('Give a query.')
     devices = list(Device.objects.select_related('rack').prefetch_related('addresses')
@@ -615,6 +610,8 @@ def read_photo(upload):
         content = model_reply(config, PHOTO_PROMPT, [{'role': 'user', 'content': 'Transcribe the text in this photo.'}],
                               images=[(mime, data)], max_tokens=800, timeout=60, context=8192)
         text = parse_reply(content).get('text', '')
+    except ModelError as exc:
+        raise ValueError(str(exc)) from None
     except OSError:
         raise ValueError('The model could not be reached to read the photo.') from None
     except (ValueError, AttributeError):
@@ -686,12 +683,16 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
             if not isinstance(action, dict) or not isinstance(action.get('tool'), str) or \
                     not isinstance(action.get('args', {}), dict):
                 raise ValueError
+        except ModelError as exc:
+            result['stopped'] = str(exc)
+            break
         except OSError:
             result['stopped'] = 'The model could not be reached.'
             break
-        except ValueError:
+        except ValueError as exc:
             if malformed:
-                result['stopped'] = 'The model did not return a usable answer.'
+                reason = f' {exc}' if isinstance(exc, ReplyError) else ''
+                result['stopped'] = f'The model did not return a usable answer.{reason}'
                 break
             malformed += 1
             messages.append({'role': 'user', 'content': 'Reply with exactly one JSON object: {"tool": ..., "args": {...}}.'})
@@ -735,7 +736,7 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
             observation = tool[1](user, args, Seen('\n'.join(seen), '\n'.join(person), photo_text=photo_text, written=written))
         except ToolError as exc:
             observation = {'error': str(exc)}
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # int() of 1e999 overflows
             observation = {'error': 'Invalid arguments. Check the tool description.'}
         if name.startswith('propose_'):
             if 'error' in observation:

@@ -15,11 +15,11 @@ class AssistantPanelMode(TestCase):
     def test_full_page_still_renders_the_app_chrome(self):
         response = self.client.get('/assistant/')
         self.assertContains(response, '<nav aria-label="Main navigation">')
-        self.assertContains(response, 'Infrastructure assistant')
+        self.assertContains(response, '<h1>Assistant</h1>')
 
     def test_panel_mode_renders_the_fragment_only_no_nav_or_doctype(self):
         response = self.client.get('/assistant/', {'panel': '1'})
-        self.assertContains(response, 'Infrastructure assistant')
+        self.assertContains(response, '<h1>Assistant</h1>')
         self.assertNotContains(response, '<nav aria-label="Main navigation">')
         self.assertNotContains(response, '<!doctype html>')
 

@@ -26,7 +26,8 @@ from qrcode.image.svg import SvgPathImage
 
 from . import attention
 from . import agent, macvendor
-from .assistant import agent_config, vision_config, diagnostic_action, diagnostic_config, direct_action, model_action, validated
+from .assistant import (ModelError, agent_config, config_problem, diagnostic_action, diagnostic_config, direct_action,
+                        model_action, validated, vision_config)
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
@@ -339,7 +340,7 @@ def rack_detail(request, pk):
 def placing_device(request):
     """The device being moved when the rack view was opened to pick a unit for it."""
     pk = request.GET.get('place', '')
-    if not (pk.isascii() and pk.isdecimal()) or not request.user.has_perm('infra.change_device'):
+    if not (pk.isascii() and pk.isdecimal() and len(pk) < 19) or not request.user.has_perm('infra.change_device'):
         return None
     return Device.objects.filter(pk=int(pk)).first()
 
@@ -404,12 +405,13 @@ def assistant(request):
     context = {'diagnostic_available': bool(config) and request.user.has_perm('infra.view_service'),
                'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit,
                'photo_available': bool(agent_model and vision_config()),
-               'mac_lookup_available': bool(agent_model) and macvendor.enabled()}
+               'mac_lookup_available': bool(agent_model) and macvendor.enabled(),
+               'model_problem': config_problem()}
     status = 200
     if request.method == 'POST' and request.POST.get('clear_history') == '1':
         request.session[ASSISTANT_THREAD_SESSION_KEY] = []
     elif request.method == 'POST':
-        example = {'lookup': 'search ABC1234', 'status': 'status'}.get(request.POST.get('example'))
+        example = 'status' if request.POST.get('example') == 'status' else None
         question = example or request.POST.get('question', '').strip()
         photo = request.FILES.get('photo') if agent_model and not example else None
         if photo and not question:
@@ -476,7 +478,14 @@ def assistant(request):
                 else:
                     context['error'] = 'Unknown command. Try search SRV-01, status or move SRV-01 #1 U7.'
             except (ValidationError, ValueError, OSError) as exc:
-                context['error'] = '; '.join(exc.messages) if isinstance(exc, ValidationError) else 'The question could not be interpreted. Try one of the commands below.'
+                if isinstance(exc, ValidationError):
+                    context['error'] = '; '.join(exc.messages)
+                elif isinstance(exc, ModelError):
+                    context['error'] = str(exc)
+                elif isinstance(exc, OSError):
+                    context['error'] = 'The model could not be reached. The commands below work without it.'
+                else:
+                    context['error'] = 'The question could not be interpreted. Try one of the commands below.'
                 status = 400
         thread = request.session.get(ASSISTANT_THREAD_SESSION_KEY, [])
         asked = question[:500]

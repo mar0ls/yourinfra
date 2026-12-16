@@ -57,9 +57,11 @@ def audit_log(request):
 
 def parse_day(value):
     try:
-        return date.fromisoformat(value)
+        day = date.fromisoformat(value)
     except ValueError:
         return None
+    # The first and last year overflow once a time zone or a day is added.
+    return day if date.min.year < day.year < date.max.year else None
 
 
 def start_of(day):

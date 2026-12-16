@@ -1,5 +1,6 @@
-<div class="page-head"><div><h1>Infrastructure assistant</h1>
-<p class="subtitle">{% if agent_available %}Ask about the inventory, or paste a label, command output or an invoice line to add or fill in devices.{% else %}Find equipment, check service availability or prepare an inventory change.{% endif %}</p></div></div>
+<div class="page-head"><div><h1>Assistant</h1>
+<p class="subtitle">{% if agent_available %}Ask about the inventory, or paste a label, command output or an invoice line to add or fill in devices.{% else %}Find equipment, check service status or prepare a rack move.{% endif %}</p></div></div>
+{% if model_problem %}<p class="alert alert-warning" role="status">The model is not used. {{ model_problem }}</p>{% endif %}
 <div class="assistant-layout">
   <div class="assistant-main">
     {% if thread %}
@@ -47,14 +48,14 @@
     {% if approval %}<section class="panel"><h2>Proposed move</h2><p>From: {{ before }}<br>To: {{ after }}</p><form method="post" action="{% url 'apply_move' %}">{% csrf_token %}<input type="hidden" name="approval" value="{{ approval }}"><button class="button primary">Approve move</button></form></section>{% endif %}
   </div>
   <aside class="assistant-examples" aria-labelledby="examples-title">
-    <h2 id="examples-title">Get started</h2>
+    <h2 id="examples-title">Quick actions</h2>
     {% if perms.infra.view_service %}<button class="button" name="example" value="status" form="assistant-form" formnovalidate>Show service status <code>status</code></button>{% endif %}
-    <button class="button" name="example" value="lookup" form="assistant-form" formnovalidate>Search example <code>search ABC1234</code></button>
+    <p class="muted">Find a device with <code>search</code> followed by a name, serial number or IP address.</p>
     {% if diagnostic_available %}
-    <p class="muted">With diagnostics enabled, try: “What happened on LAB-01 over the last hour?”. Replace LAB-01 with your own asset ID.</p>
+    <p class="muted">Diagnostics example: “What happened on SRV-01 over the last hour?”</p>
     {% endif %}
     {% if agent_available and perms.infra.add_device %}<p class="muted">Paste the output of <code>dmidecode -t system</code>, <code>show version</code> or a label and ask “add this device”. You get a card to check and save.</p>{% endif %}
-    {% if perms.infra.change_device and perms.infra.view_rack %}<p class="muted">The command <code>move LAB-01 #1 U7</code> shows a proposal for you to approve.</p>{% endif %}
-    {% if perms.infra.view_service %}<a href="{% url 'availability' %}">Open the availability panel</a>{% endif %}
+    {% if perms.infra.change_device and perms.infra.view_rack %}<p class="muted"><code>move SRV-01 #1 U7</code> prepares a rack move for approval.</p>{% endif %}
+    {% if perms.infra.view_service %}<a href="{% url 'availability' %}">Availability</a>{% endif %}
   </aside>
 </div>

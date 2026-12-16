@@ -1,9 +1,11 @@
 import base64
 import json
+import logging
 import os
 import re
 from pathlib import Path
 from typing import Literal, overload
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from .transport import request_json
@@ -13,6 +15,27 @@ PROMPT = (Path(__file__).parent / 'prompts' / f'{PROMPT_VERSION}.txt').read_text
 DIAGNOSTIC_VERSION = 'diagnostic-v1'
 FIELDS = {'lookup': {'action', 'query'}, 'status': {'action'}, 'help': {'action'},
           'move': {'action', 'query', 'rack', 'unit'}}
+
+
+logger = logging.getLogger(__name__)
+THINKING = re.compile(r'\A(?:\s*<think>)?.*?</think>', re.S)
+
+
+class ModelError(OSError):
+    """The model server refused the request; the message is safe to show."""
+
+
+class ReplyError(ValueError):
+    """The server answered, but without usable text; the message is safe to show."""
+
+
+def parse_reply(content):
+    """The JSON object of a reply, also after reasoning text or inside a Markdown code block."""
+    text = content.strip()
+    if '</think>' in text and not text.startswith('{'):
+        text = THINKING.sub('', text, count=1).strip()
+    fenced = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', text, re.S)
+    return json.loads(fenced[1] if fenced else text)
 
 
 def direct_action(question):
@@ -45,9 +68,10 @@ def validated(action):
 
 
 def model_config():
+    """(provider, model, endpoint, token), None when off. Raises ValueError with the reason."""
     provider = os.getenv('YOURINFRA_AI', 'off')
     model = os.getenv('YOURINFRA_MODEL', '')
-    if provider == 'off' or not model:
+    if provider in ('', 'off'):
         return None
     options = {
         'ollama': ('http://127.0.0.1:11434', '/api/chat', ''),
@@ -55,15 +79,39 @@ def model_config():
         'openai': ('https://api.openai.com', '/v1/chat/completions', os.getenv('OPENAI_API_KEY', '')),
     }
     if provider not in options:
-        raise ValueError('Unknown provider')
+        raise ValueError('YOURINFRA_AI must be off, ollama, vllm or openai.')
+    if not model:
+        raise ValueError('YOURINFRA_MODEL is not set.')
     default, path, token = options[provider]
-    base = default if provider == 'openai' else os.getenv('YOURINFRA_AI_URL', default).rstrip('/')
-    parsed = urlsplit(base)
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError('Invalid model URL')
-    if provider == 'openai' and (os.getenv('YOURINFRA_ALLOW_CLOUD') != '1' or not token):
-        raise ValueError('Cloud use is not enabled')
+    configured = os.getenv('YOURINFRA_AI_URL', '')
+    if provider == 'openai':
+        # Refused rather than ignored: records meant for a local server must not go to the cloud.
+        if configured:
+            raise ValueError('YOURINFRA_AI=openai always means api.openai.com. For vLLM or another '
+                             'OpenAI-compatible server set YOURINFRA_AI=vllm.')
+        if os.getenv('YOURINFRA_ALLOW_CLOUD') != '1' or not token:
+            raise ValueError('OpenAI needs YOURINFRA_ALLOW_CLOUD=1 and OPENAI_API_KEY.')
+    base = (configured or default).rstrip('/')
+    if provider == 'vllm':
+        base = base.removesuffix('/v1')  # OpenAI clients write the base URL with it
+    try:
+        parsed = urlsplit(base)
+        _ = parsed.port  # raises on a port that is not a number
+    except ValueError:
+        parsed = None
+    if not parsed or parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username \
+            or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError('YOURINFRA_AI_URL must be a plain http:// or https:// address.')
     return provider, model, base + path, token
+
+
+def config_problem():
+    """Why the configured model cannot be used, or ''."""
+    try:
+        model_config()
+    except ValueError as exc:
+        return str(exc)
+    return ''
 
 
 def model_content(config, system, question):
@@ -90,7 +138,17 @@ def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context
         payload.update(format='json', think=False, options=options)
     else:
         payload.update(response_format={'type': 'json_object'}, max_completion_tokens=max_tokens)
-    result = request_json(url, token=token, data=payload, timeout=timeout, max_bytes=128_000)
+    if provider == 'vllm':
+        # Thinking would use up max_tokens before the JSON starts.
+        payload['chat_template_kwargs'] = {'enable_thinking': False}
+    try:
+        result = _post(provider, url, token, payload, timeout)
+    except HTTPError as exc:
+        detail = exc.read(2000).decode('utf-8', 'replace')
+        logger.warning('Model server %s answered HTTP %s: %s', url, exc.code, detail)
+        hint = {401: 'Check the API token.', 403: 'Check the API token.',
+                404: 'Check YOURINFRA_AI_URL and YOURINFRA_MODEL.'}.get(exc.code, 'The server log has its answer.')
+        raise ModelError(f'The model server answered HTTP {exc.code}. {hint}') from None
     try:
         if provider == 'ollama':
             content = result['message']['content']
@@ -100,10 +158,26 @@ def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context
             content = choice['message']['content']
             finished = choice['finish_reason'] == 'stop' and not choice['message'].get('refusal')
     except (KeyError, IndexError, TypeError, AttributeError):
-        raise ValueError('Invalid provider envelope') from None
+        raise ReplyError('The answer is not a chat completion.') from None
     if not finished:
-        raise ValueError('Model refused or truncated the response')
+        raise ReplyError('The model refused or its answer was cut off.')
+    # A reasoning parser can leave content empty and put everything in a separate field.
+    if not isinstance(content, str) or not content.strip():
+        raise ReplyError('The model returned no text.')
     return content
+
+
+def _post(provider, url, token, payload, timeout):
+    try:
+        return request_json(url, token=token, data=payload, timeout=timeout, max_bytes=128_000)
+    except HTTPError as exc:
+        if provider != 'vllm' or exc.code not in (400, 422):
+            raise
+    # Some OpenAI-compatible servers reject the optional fields; try once without them.
+    plain = {key: value for key, value in payload.items()
+             if key not in ('response_format', 'chat_template_kwargs', 'max_completion_tokens')}
+    plain['max_tokens'] = payload['max_completion_tokens']
+    return request_json(url, token=token, data=plain, timeout=timeout, max_bytes=128_000)
 
 
 def model_action(question):
@@ -114,7 +188,7 @@ def model_action(question):
     for attempt in range(2):
         content = model_content(config, system, question)
         try:
-            return validated(json.loads(content))
+            return validated(parse_reply(content))
         except (ValueError, TypeError):
             if attempt:
                 raise ValueError('Model returned an invalid action') from None
@@ -144,7 +218,7 @@ def diagnostic_action(config, question: str, stage: Literal['history']) -> int: 
 
 def diagnostic_action(config, question, stage):
     prompt = (Path(__file__).parent / 'prompts' / f'{DIAGNOSTIC_VERSION}-{stage}.txt').read_text(encoding='utf-8')
-    data = json.loads(model_content(config, prompt, question))
+    data = parse_reply(model_content(config, prompt, question))
     if not isinstance(data, dict):
         raise ValueError('Invalid diagnostic action')
     if stage == 'lookup' and data == {'action': 'clarify'}:
