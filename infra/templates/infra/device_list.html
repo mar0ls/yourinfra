@@ -3,7 +3,7 @@
 {% block title %}Devices · YourInfra{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div><h1>Devices</h1><p class="subtitle">Everything in the inventory, in or out of a rack.</p></div>
+  <div><h1>Devices</h1><p class="subtitle">All recorded equipment, rack-mounted or not.</p></div>
   {% if perms.infra.add_device %}<div class="actions">{% if perms.infra.add_address %}<a class="button" href="{% url 'import_csv' %}">{% include 'infra/_icon.html' with name='upload' %}Import CSV</a>{% endif %}<a class="button primary" href="{% url 'device_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add device</a></div>{% endif %}
 </div>
 <nav class="chips" aria-label="Quick filters">

@@ -8,3 +8,4 @@ infra/migrations/*.py linguist-generated=true
 *.png binary
 *.sqlite3 binary
 *.pdf binary
+*.ico binary

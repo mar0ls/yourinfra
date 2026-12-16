@@ -2,16 +2,25 @@
 {% block title %}Sign in · YourInfra{% endblock %}
 {% block body %}
 <div class="login-screen">
-<section class="panel login-card">
-  <div class="login-brand">{% include 'infra/_logo.html' %}<h1>YourInfra</h1></div>
-  <p class="muted">IT infrastructure inventory — sign in to see racks, devices and service status.</p>
+<div class="login-aside">
+  <div class="login-brand">{% include 'infra/_logo.html' %}<span>YourInfra</span></div>
+  <p class="login-tagline">IT infrastructure inventory</p>
+  <ul>
+    <li>Devices, racks and cabling</li>
+    <li>IP addresses, networks and VLANs</li>
+    <li>Service status, change history and audit log</li>
+  </ul>
+</div>
+<section class="login-card">
+  <h1>Sign in</h1>
   {% if throttle_error %}
   <p class="error" role="alert">{{ throttle_error }}</p>
   <p><a class="button" href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Back to sign-in</a></p>
   {% else %}
   <form method="post" action="{% url 'login' %}">
     {% csrf_token %}
-    {{ form.as_p }}
+    {% for error in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
+    {% for field in form %}<p><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</p>{% endfor %}
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <button class="button primary">Sign in</button>
   </form>

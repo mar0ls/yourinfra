@@ -1,9 +1,10 @@
 {% extends 'infra/base.html' %}
 {% block title %}Sign-in code · YourInfra{% endblock %}
 {% block body %}
-<div class="login-screen">
-<section class="panel login-card">
-  <div class="login-brand">{% include 'infra/_logo.html' %}<h1>YourInfra</h1></div>
+<div class="login-screen single">
+<section class="login-card">
+  <div class="login-brand">{% include 'infra/_logo.html' %}<span>YourInfra</span></div>
+  <h1>Verification code</h1>
   <p class="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
   {% if throttle_error %}
   <p class="error" role="alert">{{ throttle_error }}</p>

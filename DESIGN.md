@@ -4,7 +4,7 @@ The interface is an operations console for one owner of a small infrastructure: 
 
 ## Colours and type
 
-Colour tokens are defined once, in `:root` in `infra/static/infra/main.css`; `admin-theme.css` mirrors them. Light and dark follow the system, and a switch in the sidebar overrides that per browser. Teal (light) and mint (dark) are used for links, the current location and the primary action. State is always shown with text, not colour alone. Text should meet AA contrast in both themes.
+The header bar and the sign-in panel are dark in both themes. Colour tokens are defined once, in `:root` in `infra/static/infra/main.css`; `admin-theme.css` mirrors them. Light and dark follow the system, and a switch in the sidebar overrides that per browser. Teal (light) and mint (dark) are used for links, the current location and the primary action. State is always shown with text, not colour alone. Text should meet AA contrast in both themes.
 
 System sans for controls and prose, monospace for identifiers and measurements.
 
@@ -33,6 +33,6 @@ Panels are flat with a border and a one-pixel shadow. Only the search dialog, th
 
 ## Accessibility
 
-Controls are at least 24px; form controls and actions on phones 44px. Not yet tested with a screen reader or an IME.
+Controls are at least 24px and 36px with a mouse; on phones and touch screens 44px. Not yet tested with a screen reader or an IME.
 
 Everything, including removing devices and racks, accounts, API tokens, two-factor sign-in and the audit log, is done in the application. Django administration is optional and uses the same colours, theme choice, header and sidebar.

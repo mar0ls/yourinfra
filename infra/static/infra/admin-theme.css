@@ -1,13 +1,13 @@
 /* Django admin theme. Colours mirror :root in main.css. */
 html:root, html[data-theme] {
   color-scheme: light dark;
-  --yi-bg: light-dark(#f4f6f5, #0e1312);
-  --yi-panel: light-dark(#ffffff, #161d1b);
-  --yi-raised: light-dark(#eef2f0, #1e2724);
-  --yi-text: light-dark(#15201d, #e9f0ed);
-  --yi-muted: light-dark(#52645d, #9db0a8);
-  --yi-border: light-dark(#dbe3df, #28332f);
-  --yi-border-strong: light-dark(#7f948b, #5b7168);
+  --yi-bg: light-dark(#f3f5f7, #0d1117);
+  --yi-panel: light-dark(#ffffff, #151b23);
+  --yi-raised: light-dark(#f0f2f5, #1d2530);
+  --yi-text: light-dark(#141b24, #e6edf3);
+  --yi-muted: light-dark(#546170, #9aa7b6);
+  --yi-border: light-dark(#dde2e8, #2a3441);
+  --yi-border-strong: light-dark(#8591a0, #5d6b7c);
   --yi-primary: light-dark(#0b6e5f, #7ee2bf);
   --yi-primary-hover: light-dark(#095a4e, #9aeacd);
   --yi-on-primary: light-dark(#ffffff, #0b1815);
@@ -15,8 +15,8 @@ html:root, html[data-theme] {
   --yi-danger: light-dark(#ad1f2d, #ff9f9f);
   --yi-danger-soft: light-dark(#fce9ea, #3a1e20);
   --yi-warning-soft: light-dark(#fcf0d8, #342a14);
-  --yi-sidebar: 14.5rem;
-  --yi-topbar: 3.75rem;
+  --yi-sidebar: 14rem;
+  --yi-topbar: 3.5rem;
 
   --primary: var(--yi-primary);
   --secondary: var(--yi-primary);
@@ -70,9 +70,9 @@ body { background: var(--yi-bg); font-size: .875rem; }
 #container { min-height: 100vh; }
 
 /* Top bar and sidebar, as in the application */
-#header { position: sticky; top: 0; z-index: 30; flex: none; display: flex; flex-flow: row nowrap; justify-content: flex-start; align-items: center; gap: .75rem; height: var(--yi-topbar); padding: 0 1.5rem; background: var(--yi-panel); border-bottom: 1px solid var(--yi-border); }
+#header { color-scheme: dark; position: sticky; top: 0; z-index: 30; flex: none; display: flex; flex-flow: row nowrap; justify-content: flex-start; align-items: center; gap: .75rem; height: var(--yi-topbar); padding: 0 1.5rem; background: #111923; border-bottom: 1px solid var(--yi-border); }
 #header a.yi-brand, #header a.yi-brand:visited { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; color: var(--yi-text); text-decoration: none; white-space: nowrap; }
-.logo-mark { color: #7ee2bf; flex: none; }
+.logo-mark { flex: none; }
 #header a.yi-section, #header a.yi-section:visited { margin-inline-end: auto; padding: .1rem .6rem; border-radius: 999px; background: var(--yi-soft); color: var(--yi-primary); font-size: .75rem; font-weight: 650; text-decoration: none; }
 .yi-button, #header a.yi-button:visited { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 .9rem; border: 1px solid var(--yi-border-strong); border-radius: .375rem; background: var(--yi-panel); color: var(--yi-text); font: 600 .875rem var(--font-family-primary); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .yi-button:hover { background: var(--yi-raised); color: var(--yi-text); }

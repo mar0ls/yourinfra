@@ -68,7 +68,9 @@ class DeviceForm(forms.ModelForm):
 
     def __init__(self, *args, can_place, **kwargs):
         super().__init__(*args, label_suffix='', **kwargs)
-        if not can_place:
+        if can_place:
+            self.fields['rack'].empty_label = 'Not in a rack'
+        else:
             # Choosing a rack lists every rack, so it needs permission to view them.
             for name in PLACEMENT_FIELDS:
                 del self.fields[name]

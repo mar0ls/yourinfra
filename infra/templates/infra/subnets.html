@@ -2,7 +2,7 @@
 {% load infra_extras %}
 {% block title %}Networks · YourInfra{% endblock %}
 {% block body %}
-<div class="page-head"><div><h1>Networks and VLANs</h1><p class="subtitle">Each IP counts once. Recorded IPs take precedence over reservations. Available counts only addresses the app can suggest.</p></div>
+<div class="page-head"><div><h1>Networks and VLANs</h1><p class="subtitle">Address allocation per network. An address that is both recorded and reserved counts as recorded.</p></div>
   <div class="actions">{% if perms.infra.add_vlan and perms.infra.view_vlan %}<a class="button" href="{% url 'vlan_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add VLAN</a>{% endif %}{% if perms.infra.add_subnet %}<a class="button primary" href="{% url 'subnet_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add network</a>{% endif %}</div>
 </div>
 {% for row in rows %}
@@ -30,7 +30,7 @@
 </div>
 </section>
 {% empty %}<section class="panel empty"><p>No networks yet. A network shows which addresses are used and which is free next.</p>{% if perms.infra.add_subnet %}<a class="button primary" href="{% url 'subnet_add' %}">Add your first network</a>{% endif %}</section>{% endfor %}
-{% if rows %}<p class="muted">Check for undocumented DHCP ranges and gateways before using a suggested address.</p>{% endif %}
+{% if rows %}<p class="muted">Suggested addresses come from the inventory only. Confirm that they are outside DHCP ranges and not used by a gateway.</p>{% endif %}
 {% if perms.infra.view_vlan %}
 <section class="panel" aria-labelledby="vlans-title">
   <div class="panel-head"><h2 id="vlans-title">VLANs</h2></div>

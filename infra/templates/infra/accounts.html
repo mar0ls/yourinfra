@@ -2,7 +2,7 @@
 {% block title %}Accounts · YourInfra{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div><h1>Accounts</h1><p class="subtitle">Who can sign in, and what they may change.</p></div>
+  <div><h1>Accounts</h1><p class="subtitle">User accounts and their permissions.</p></div>
   {% if perms.auth.add_user %}<div class="actions"><a class="button primary" href="{% url 'account_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add account</a></div>{% endif %}
 </div>
 <form class="panel filters" method="get">

@@ -1,19 +1,17 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Server error · YourInfra</title>
-<style>
-  html,body{margin:0;background:#101c17;color:#eef4f0;font:1rem/1.5 system-ui,-apple-system,sans-serif}
-  main{max-width:34rem;margin:4rem auto;padding:0 1.25rem}
-  h1{font-size:1.4rem;margin:0 0 .75rem}
-  p{margin:.5rem 0}
-  .error{color:#ffb4a9}
-  a{color:#8fd4a8}
-</style>
+<link rel="icon" href="{% static 'infra/favicon.ico' %}" sizes="32x32">
+<link rel="icon" type="image/svg+xml" href="{% static 'infra/favicon.svg' %}">
+<link rel="apple-touch-icon" href="{% static 'infra/apple-touch-icon.png' %}">
+<link rel="stylesheet" href="{% static 'infra/main.css' %}">
 </head>
 <body>
-<main>
-  <h1>500 — something went wrong on our side</h1>
-  <p class="error" role="alert">An unexpected server error occurred. Try again in a moment.</p>
-  <p><a href="/">Back to the home page</a></p>
+<main class="guest">
+<section class="panel message-page">
+  <h1>Something went wrong</h1>
+  <p class="error" role="alert">Server error 500. The request was logged; try again in a moment.</p>
+  <p><a href="/">Back to the overview</a></p>
+</section>
 </main>
 </body></html>

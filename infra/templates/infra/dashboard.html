@@ -1,7 +1,7 @@
 {% extends 'infra/base.html' %}
 {% block title %}Overview · YourInfra{% endblock %}
 {% block body %}
-<div class="page-head"><div><h1>Infrastructure overview</h1><p class="subtitle">What needs attention, and where everything is.</p></div></div>
+<div class="page-head"><div><h1>Infrastructure overview</h1><p class="subtitle">Service health, capacity and pending maintenance.</p></div></div>
 
 {% if not device_count %}
 <section class="panel onboarding" aria-labelledby="start-title">
@@ -18,7 +18,7 @@
 <ul class="stats">
   <li><a href="{% url 'device_list' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='device' %}Devices</span><strong>{{ device_count }}</strong><span class="stat-note">{% if expired_count %}<span class="warning">{{ expired_count }} out of warranty</span>{% else %}No expired warranties{% endif %}</span></a></li>
   {% if perms.infra.view_service %}<li><a href="{% url 'availability' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='pulse' %}Services up</span><strong>{{ up_count }}<small> / {{ service_count }}</small></strong><span class="stat-note">{% if down_count %}<span class="error">{{ down_count }} down</span>{% elif attention_count %}<span class="warning">{{ attention_count }} to check</span>{% elif service_count %}All healthy{% else %}No monitors linked{% endif %}</span></a></li>{% endif %}
-  {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='rack' %}Racks</span><strong>{{ rack_count }}</strong><span class="stat-note">Elevations and free space</span></a></li>{% endif %}
+  {% if perms.infra.view_rack %}<li><a href="{% url 'rack_list' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='rack' %}Racks</span><strong>{{ rack_count }}</strong><span class="stat-note">Rack layouts and free units</span></a></li>{% endif %}
   {% if perms.infra.view_subnet %}<li><a href="{% url 'subnets' %}"><span class="stat-label">{% include 'infra/_icon.html' with name='network' %}Networks</span><strong>{{ subnet_count }}</strong><span class="stat-note">{{ ip_count }} IP address{{ ip_count|pluralize:'es' }} recorded</span></a></li>{% endif %}
 </ul>
 
@@ -37,14 +37,14 @@
     {% endif %}
 
     <section class="panel" aria-labelledby="upkeep">
-      <div class="panel-head"><h2 id="upkeep">Upkeep</h2></div>
+      <div class="panel-head"><h2 id="upkeep">Action required</h2></div>
       {% if duplicate_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ duplicate_count }} IP address{{ duplicate_count|pluralize:'es' }} recorded on more than one device. <a href="{% url 'device_list' %}?addresses=duplicate">Review duplicate IPs</a></span></p>{% endif %}
       {% if unlocated_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ unlocated_count }} device{{ unlocated_count|pluralize }} without a location. <a href="{% url 'device_list' %}?missing=location">Review devices without a location</a></span></p>{% endif %}
       {% if unconnected_count %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ unconnected_count }} port{{ unconnected_count|pluralize }} without a cable. <a href="{% url 'device_list' %}?cabling=unconnected">Review ports without a cable</a></span></p>{% endif %}
       {% if expiring %}
       <ul class="rows">{% for device in expiring %}<li><div><a class="row-title" href="{% url 'device' device.pk %}">{{ device.name }}</a><span>Warranty {% if device.warranty_until < today %}ended{% else %}ends{% endif %} <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time></span></div><span class="badge {% if device.warranty_until < today %}state-down{% else %}state-pending{% endif %}">{% if device.warranty_until < today %}Expired{% else %}Ending soon{% endif %}</span></li>{% endfor %}</ul>
       <p class="links">{% if expired_count %}<a href="{% url 'device_list' %}?warranty=expired&amp;sort=warranty">All expired ({{ expired_count }})</a>{% endif %}{% if expiring_count %}<a href="{% url 'device_list' %}?warranty=soon&amp;sort=warranty">Ending within 90 days ({{ expiring_count }})</a>{% endif %}</p>
-      {% elif not duplicate_count and not unlocated_count and not unconnected_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No warranty, address, location or cabling issues.</p>{% endif %}
+      {% elif not duplicate_count and not unlocated_count and not unconnected_count %}<p class="all-clear">{% include 'infra/_icon.html' with name='check' %}No open warranty, address, location or cabling issues.</p>{% endif %}
     </section>
   </div>
 

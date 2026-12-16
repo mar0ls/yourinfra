@@ -54,8 +54,9 @@ class Device(models.Model):
     @property
     def position(self):
         if not self.rack_id:
-            return self.location or 'To be confirmed'
-        return f'{self.rack} · U{self.start_u} · {self.height_u}U · {self.get_face_display()}'
+            return self.location or 'Not specified'
+        face = '' if self.face == 'both' else f' · {self.get_face_display()}'
+        return f'{self.rack} · U{self.start_u} · {self.height_u}U{face}'
 
     @property
     def warranty_expired(self):

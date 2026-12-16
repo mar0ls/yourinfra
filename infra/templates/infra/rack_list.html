@@ -2,7 +2,7 @@
 {% block title %}Racks · YourInfra{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div><h1>Racks</h1><p class="subtitle">Where equipment is mounted and how much room is left.</p></div>
+  <div><h1>Racks</h1><p class="subtitle">Rack locations, occupancy and free units.</p></div>
   {% if perms.infra.add_rack %}<div class="actions"><a class="button primary" href="{% url 'rack_add' %}">{% include 'infra/_icon.html' with name='plus' %}Add rack</a></div>{% endif %}
 </div>
 {% if fit_form %}

@@ -1,7 +1,7 @@
 {% extends 'infra/base.html' %}
 {% block title %}Audit log · YourInfra{% endblock %}
 {% block body %}
-<div class="page-head"><div><h1>Audit log</h1><p class="subtitle">Who created, changed or removed a record, where it happened, and when.</p></div></div>
+<div class="page-head"><div><h1>Audit log</h1><p class="subtitle">Record of created, changed and removed data.</p></div></div>
 <form class="panel filters" method="get">
   <div class="input-row">
     <div class="search-field">{% include 'infra/_icon.html' with name='search' %}<label for="q" class="visually-hidden">Search the audit log</label><input type="search" id="q" name="q" value="{{ filters.q }}" maxlength="120" placeholder="Account or record"></div>

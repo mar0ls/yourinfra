@@ -35,4 +35,4 @@ class ErrorPages(TestCase):
     def test_an_unhandled_server_error_shows_the_branded_500(self):
         response = self.client.get('/__boom__/')
         self.assertEqual(response.status_code, 500)
-        self.assertIn('something went wrong', response.content.decode())
+        self.assertIn('Something went wrong', response.content.decode())

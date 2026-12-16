@@ -12,7 +12,7 @@
         <div><dt>Model</dt><dd>{{ device.model|default:'—' }}</dd></div>
         <div><dt>Serial number</dt><dd>{% if device.serial %}<code>{{ device.serial }}</code>{% include 'infra/_copy.html' with value=device.serial %}{% else %}—{% endif %}</dd></div>
         <div><dt>Service Tag</dt><dd>{% if device.service_tag %}<code>{{ device.service_tag }}</code>{% include 'infra/_copy.html' with value=device.service_tag %}{% else %}—{% endif %}</dd></div>
-        <div><dt>Warranty</dt><dd>{% if device.warranty_until %}{% if device.warranty_expired %}<span class="badge state-down">Warranty expired</span> <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% else %}Warranty until <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% endif %}{% else %}—{% endif %}</dd></div>
+        <div><dt>Warranty</dt><dd>{% if device.warranty_until %}{% if device.warranty_expired %}<span class="badge state-down">Warranty expired</span> <time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% else %}<time datetime="{{ device.warranty_until|date:'Y-m-d' }}">{{ device.warranty_until|date:'Y-m-d' }}</time>{% endif %}{% else %}—{% endif %}</dd></div>
         <div><dt>Management (iDRAC/iLO/IPMI)</dt><dd>{% if device.management_url %}<a class="external" href="{{ device.management_url }}" rel="noreferrer">Open console {% include 'infra/_icon.html' with name='external' %}</a>{% else %}—{% endif %}</dd></div>
       </dl>
     </section>
@@ -59,7 +59,7 @@
       {% if perms.infra.change_device %}<form method="post" action="{% url 'device_note' device.pk %}" class="quick-note">{% csrf_token %}<label for="quick-note">Add a note</label><textarea id="quick-note" name="note" rows="2" maxlength="1000" required></textarea><p class="muted">Saved with the date and your name, below the existing notes.</p><button class="button">Add note</button></form>{% endif %}
     </section>
     <section class="panel" aria-labelledby="changes-title">
-      <div class="panel-head"><h2 id="changes-title">Inventory change history</h2><a href="{% url 'device_timeline' device.pk %}">Timeline</a></div>
+      <div class="panel-head"><h2 id="changes-title">Change history</h2><a href="{% url 'device_timeline' device.pk %}">Timeline</a></div>
       <ul class="feed">{% for change in changes %}<li><p><span class="before">{{ change.before }}</span> → {{ change.after }}</p><span><time datetime="{{ change.timestamp|date:'c' }}">{{ change.timestamp|date:'Y-m-d H:i T' }}</time> · {{ change.who }}</span></li>{% empty %}<li class="muted">No entries.</li>{% endfor %}</ul>
     </section>
   </div>

@@ -5,7 +5,9 @@
 
 {% comment %}The theme chosen in the application applies here too, instead of Django's own switch.{% endcomment %}
 {% block dark-mode-vars %}
+<link rel="icon" href="{% static 'infra/favicon.ico' %}" sizes="32x32">
 <link rel="icon" type="image/svg+xml" href="{% static 'infra/favicon.svg' %}">
+<link rel="apple-touch-icon" href="{% static 'infra/apple-touch-icon.png' %}">
 <script src="{% static 'infra/theme.js' %}"></script>
 {% endblock %}
 
