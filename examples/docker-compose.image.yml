@@ -1,7 +1,7 @@
 # Runs the published image. Put YOURINFRA_SECRET_KEY (at least 32 characters) in a .env file next to this one.
 services:
   app:
-    image: mar0ls/yourinfra:0.2.0
+    image: mar0ls/yourinfra:0.2.1
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -17,11 +17,24 @@ services:
       YOURINFRA_RATE_LIMIT: ${YOURINFRA_RATE_LIMIT:-}
       YOURINFRA_API_RATE_LIMIT: ${YOURINFRA_API_RATE_LIMIT:-}
       YOURINFRA_ASSISTANT_RATE_LIMIT: ${YOURINFRA_ASSISTANT_RATE_LIMIT:-}
+      # Model for the assistant, set in .env (README, "Connecting a model"); empty means none.
+      YOURINFRA_AI: ${YOURINFRA_AI:-}
+      YOURINFRA_MODEL: ${YOURINFRA_MODEL:-}
+      YOURINFRA_AI_URL: ${YOURINFRA_AI_URL:-}
+      YOURINFRA_VLLM_TOKEN: ${YOURINFRA_VLLM_TOKEN:-}
+      YOURINFRA_AGENT: ${YOURINFRA_AGENT:-}
+      YOURINFRA_VISION_MODEL: ${YOURINFRA_VISION_MODEL:-}
+      YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
+      YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # Attention digest (see README, "Alerts"):
       # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
       # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com
       # YOURINFRA_PUBLIC_URL: https://inventory.example.lan
       # YOURINFRA_SMTP_HOST: smtp.example.com
+    # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
 
