@@ -9,7 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
-from .auth_views import _confirmed_password
+from .auth_views import _confirmed_password, password_recent
 from .models import ApiToken
 
 LIFETIMES = {'30': 30, '90': 90, '365': 365, 'never': None}
@@ -49,4 +49,5 @@ def api_tokens(request):
                 context['issued_name'] = name
     context['tokens'] = ApiToken.objects.filter(user=request.user)
     context['now'] = timezone.now()
+    context['password_recent'] = password_recent(request)
     return render(request, 'infra/api_tokens.html', context, status=status)
