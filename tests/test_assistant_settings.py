@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 
 from django.contrib.auth.models import Permission, User
@@ -50,15 +51,69 @@ class SettingsPageTests(TestCase):
         self.assertContains(response, 'The password is not correct.', status_code=400)
         self.assertFalse(AssistantSettings.objects.exists())
 
-    def test_an_internet_address_needs_the_cloud_opt_in(self):
+    def test_an_internet_address_needs_consent(self):
         response = self.client.post(URL, values(url='http://8.8.8.8:8000'))
-        self.assertContains(response, 'YOURINFRA_ALLOW_CLOUD', status_code=400)
-        with patch.dict('os.environ', {'YOURINFRA_ALLOW_CLOUD': '1'}):
-            self.assertEqual(self.client.post(URL, values(url='http://8.8.8.8:8000')).status_code, 302)
+        self.assertContains(response, 'Allow an external service', status_code=400)
+        self.assertEqual(self.client.post(URL, values(url='http://8.8.8.8:8000', cloud='on')).status_code, 302)
 
-    def test_openai_cannot_be_enabled_from_the_page_alone(self):
-        response = self.client.post(URL, values(provider='openai'))
-        self.assertContains(response, 'OPENAI_API_KEY', status_code=400)
+    def test_the_environment_can_forbid_external_services(self):
+        with patch.dict('os.environ', {'YOURINFRA_ALLOW_CLOUD': '0'}):
+            response = self.client.post(URL, values(url='http://8.8.8.8:8000', cloud='on'))
+            self.assertContains(response, 'forbids', status_code=400)
+            response = self.client.post(URL, values(provider='openai', url='', cloud='on'))
+            self.assertContains(response, 'outside your network', status_code=400)
+
+    def test_cloud_providers_are_set_up_on_the_page(self):
+        for provider, host in (('openai', 'api.openai.com'), ('deepseek', 'api.deepseek.com')):
+            AssistantSettings.objects.all().delete()
+            response = self.client.post(URL, values(provider=provider, url=''))
+            self.assertContains(response, 'outside your network', status_code=400)
+            self.assertEqual(self.client.post(URL, values(provider=provider, url='', cloud='on')).status_code, 302)
+            self.assertEqual(agent_config(), (provider, 'm', f'https://{host}/v1/chat/completions', 'secret-token'))
+
+    def test_a_cloud_key_from_the_environment_is_not_copied_into_the_database(self):
+        with patch.dict('os.environ', {'OPENAI_API_KEY': 'environment-key'}):
+            self.client.post(URL, values(provider='openai', url='', new_token='', cloud='on'))
+            self.assertEqual(AssistantSettings.objects.get().token, '')
+            self.assertEqual(model_config()[3], 'environment-key')
+
+    def test_the_models_of_the_server_are_offered_as_a_list(self):
+        listing = {'data': [{'id': 'small'}, {'id': 'big'}]}
+        with patch('infra.assistant.request_json', return_value=listing) as request:
+            response = self.client.post(URL, values(model='', action='models'))
+        self.assertEqual(request.call_args.args[0], 'http://127.0.0.1:8000/v1/models')
+        self.assertContains(response, '<option value="big">big</option>', html=True)
+        self.assertContains(response, '2 models found')
+        self.assertContains(response, '2 on the server.')
+        self.assertContains(response, 'value="secret-token"')  # still there for Save
+        self.assertFalse(AssistantSettings.objects.exists())
+
+    def test_the_list_is_there_when_the_page_is_opened_again(self):
+        self.client.post(URL, values(provider='ollama', model='gone', url='', new_token=''))
+        with patch('infra.assistant.request_json', return_value={'models': [{'name': 'qwen:4b'}]}) as request:
+            response = self.client.get(URL)
+        self.assertEqual(request.call_args.args[0], 'http://127.0.0.1:11434/api/tags')
+        self.assertContains(response, '<option value="qwen:4b">qwen:4b</option>', html=True)
+        self.assertContains(response, '<option value="gone" selected>gone</option>', html=True)
+
+    def test_an_address_that_is_not_allowed_is_not_asked_for_models(self):
+        with patch('infra.assistant.request_json') as request:
+            self.client.post(URL, values(url='http://8.8.8.8:8000', action='models'))
+        request.assert_not_called()
+
+    def test_the_password_is_not_asked_again_for_a_while(self):
+        self.client.post(URL, values())
+        self.assertNotContains(self.client.get(URL), 'name="password"')
+        self.assertEqual(self.client.post(URL, values(password='', model='other')).status_code, 302)
+        with patch('infra.auth_views.time.time', return_value=time.time() + 16 * 60):
+            self.assertContains(self.client.post(URL, values(password='')), 'not correct', status_code=400)
+
+    def test_the_confirmation_ends_with_the_password(self):
+        self.client.post(URL, values())
+        self.admin.set_password('another-long-password')
+        self.admin.save()
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(URL), 'name="password"')
 
     def test_testing_the_connection_saves_nothing(self):
         answer = {'choices': [{'finish_reason': 'stop', 'message': {'content': '{"ok": true}'}}]}

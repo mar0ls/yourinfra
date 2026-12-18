@@ -119,6 +119,8 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
     # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -330,7 +332,7 @@ Guests are matched by MAC address, then by the asset ID `PVE-<vmid>`, then by na
 
 ## Monitoring
 
-YourInfra does not probe anything. It reads state from an external monitor that implements `GET <base>/api/status`:
+Service state is not probed by YourInfra (the only active connections to your hosts are a network scan you ask the assistant for). It reads state from an external monitor that implements `GET <base>/api/status`:
 
 ```json
 [
@@ -405,13 +407,14 @@ Without a model it understands `search <text>`, `status` and `move SRV-01 #1 U7`
 
 ### Connecting a model
 
-Set it with the environment variables below, or as an administrator under **Assistant settings**, which also tests the connection. Saved settings override the environment until removed with "Use environment settings". There the current password is asked for, the API token is stored encrypted and dropped when the server address changes, and an address on the internet is refused unless `YOURINFRA_ALLOW_CLOUD=1`. That opt-in, the OpenAI key and the MAC vendor lookup are set in the environment only.
+Set it with the environment variables below, or as an administrator under **Assistant settings**, which also tests the connection. Saved settings override the environment until removed with "Use environment settings". **Load models** fills both model fields with drop-down lists from the server. OpenAI, DeepSeek and other services on the internet need "Allow an external service" ticked and an API key; no restart or change to Docker is needed. `YOURINFRA_ALLOW_CLOUD=0` in the environment forbids external services. The current password is asked for and then not again for 15 minutes, the key is stored encrypted and dropped when the provider or server address changes. The MAC vendor lookup is set in the environment only.
 
 | `YOURINFRA_AI` | Server | `YOURINFRA_AI_URL` default | Token |
 | --- | --- | --- | --- |
 | `ollama` | Ollama, native API | `http://127.0.0.1:11434` | none |
 | `vllm` | vLLM or another server with the OpenAI chat completions API | `http://127.0.0.1:8000` | `YOURINFRA_VLLM_TOKEN` |
 | `openai` | api.openai.com only | fixed | `OPENAI_API_KEY`, and `YOURINFRA_ALLOW_CLOUD=1` |
+| `deepseek` | api.deepseek.com only | fixed | `DEEPSEEK_API_KEY`, and `YOURINFRA_ALLOW_CLOUD=1` |
 
 For your own server that speaks the OpenAI API, use `vllm`, not `openai`. `YOURINFRA_MODEL` is the name the server lists at `/v1/models`. For vLLM in `.env`:
 
@@ -461,7 +464,9 @@ The model can search devices, read one device (without its notes), list racks an
 - The model is offered only the tools your permissions allow.
 - One question takes at most 10 steps and 90 seconds. A reverse proxy needs a read timeout above that.
 
-Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; OpenAI needs `YOURINFRA_ALLOW_CLOUD=1`. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
+Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; an external service has to be allowed first. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
+
+**Network scan.** With "Let the agent scan recorded private networks" ticked in Assistant settings (or `YOURINFRA_SCAN=1`), the composer offers "Scan the network" to accounts that may add devices. Tick it and ask, for example, "find new devices in 192.0.2.0/24". The network must be recorded under Networks, private and /24 or smaller. The application connects to TCP ports 22, 53, 80, 443, 445, 3389, 8006 and 9100 of each address; hosts that answer and are not recorded come back as one card with asset IDs `NET-…`, named from reverse DNS or by their IP. Nothing is saved until you press Save. From a container on a bridge network there are no MAC addresses, and a host that drops all of these connections is missed; when the application runs on the LAN itself (host networking on Linux, or without Docker, also on macOS) the ARP table supplies both. Scan only networks you are allowed to.
 
 **Photos.** With `YOURINFRA_VISION_MODEL` set to a model that reads images (`qwen3.5:4b` does), the composer takes a photo of a rating plate, a label or a screen; on a phone it opens the camera. The browser shrinks the photo to at most 1600 pixels, the model transcribes its text, and the transcription goes to the agent like pasted text. It is shown with the answer, so that you can compare it with the card. JPEG, PNG and WebP up to 900 KiB are accepted.
 
@@ -495,7 +500,7 @@ With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables rea
 | `YOURINFRA_NOTIFY_EMAIL_TO`, `YOURINFRA_NOTIFY_FROM` | `notify_attention` by e-mail (comma separated recipients) |
 | `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
 | `YOURINFRA_PUBLIC_URL` | Base address used in digest links and in the QR codes of labels and field cards |
-| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant, see "Connecting a model" |
+| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT`, `YOURINFRA_SCAN` | Assistant, see "Connecting a model" |
 | `YOURINFRA_VISION_MODEL` | Model that reads photos for the agent, on the same provider |
 | `YOURINFRA_MAC_LOOKUP` | `1` offers an online lookup of MAC vendors, per question |
 

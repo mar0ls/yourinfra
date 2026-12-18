@@ -27,7 +27,7 @@ from qrcode.image.svg import SvgPathImage
 from . import attention
 from . import agent, conversations, macvendor
 from .assistant import (ModelError, agent_config, config_problem, diagnostic_action, diagnostic_config, direct_action,
-                        model_action, validated, vision_config)
+                        model_action, scan_enabled, validated, vision_config)
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
@@ -404,6 +404,8 @@ def assistant(request):
                'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit,
                'photo_available': bool(agent_model and vision_config()),
                'mac_lookup_available': bool(agent_model) and macvendor.enabled(),
+               'scan_available': bool(agent_model) and scan_enabled()
+                                 and request.user.has_perms(agent.TOOLS[agent.SCAN_TOOL][0]),
                'model_problem': config_problem()}
     status = 200
     if request.method == 'POST' and not conversations.manage(request):
@@ -430,7 +432,8 @@ def assistant(request):
                 asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
                 online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
                 result = agent.run(agent_model, request.user, asked, conversation.turns if conversation else [],
-                                   online=online, photo_text=text, written=question)
+                                   online=online, photo_text=text, written=question,
+                                   scan=context['scan_available'] and request.POST.get('network_scan') == '1')
                 result['photo_text'] = text
                 agent.keep_cards(request.session, result['proposals'])
                 context.update(agent_result=result, question='')

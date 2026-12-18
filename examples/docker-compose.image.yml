@@ -27,6 +27,8 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
       # Attention digest (see README, "Alerts"):
       # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
       # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com

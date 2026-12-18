@@ -138,6 +138,8 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
     # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -692,9 +694,10 @@ Nothing changes until you click \ui{Approve move}, within ten minutes.
 
 An administrator chooses the model under \ui{Assistant settings}, or with the environment variables
 \texttt{YOURINFRA\_AI} and \texttt{YOURINFRA\_MODEL}. Settings saved in the application override the environment
-until \ui{Use environment settings} removes them. Saving and testing ask for the current password. The API token is
-stored encrypted and dropped when the server address changes. An address on the internet is refused unless the
-environment has \texttt{YOURINFRA\_ALLOW\_CLOUD=1}.
+until \ui{Use environment settings} removes them. \ui{Load models} turns the two model fields into lists of what the
+server offers. OpenAI, DeepSeek and other services on the internet need \ui{Allow an external service} ticked and an
+API key; the environment can forbid them with \texttt{YOURINFRA\_ALLOW\_CLOUD=0}. The current password is asked for
+and then not again for 15 minutes. The key is stored encrypted and dropped when the provider or server address changes.
 
 \shot[0.8\linewidth]{assistant-settings}{Choosing and testing the model.}
 
@@ -707,7 +710,9 @@ The providers:
 \texttt{ollama} & Ollama, by default at \texttt{http://127.0.0.1:11434}. \\
 \texttt{vllm} & vLLM or another server with the OpenAI chat completions API, by default at
 \texttt{http://127.0.0.1:8000}. A token goes into \texttt{YOURINFRA\_VLLM\_TOKEN}. \\
-\texttt{openai} & api.openai.com only. Needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. \\
+\texttt{openai} & api.openai.com only. Set from the environment it needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and
+\texttt{OPENAI\_API\_KEY}. \\
+\texttt{deepseek} & api.deepseek.com only, likewise with \texttt{DEEPSEEK\_API\_KEY}. \\
 \bottomrule
 \end{tabularx}
 
@@ -856,6 +861,12 @@ changed.
 
 Everything can be done without \ui{Django admin}. It remains for staff accounts, for example to remove another
 account's API token.
+
+\paragraph{Network scan.} An administrator enables it in \ui{Assistant settings}. An account that may add devices
+then ticks \ui{Scan the network} below a question such as \emph{find new devices in 192.0.2.0/24}. The network must be
+recorded, private and /24 or smaller. A few common TCP ports of every address are tried, and the hosts that answer and
+are not recorded come back as one card. From a container on a bridge network there are no MAC addresses and a silent
+host is missed. Scan only networks you are allowed to.
 
 \subsection{Permissions}\label{sec:permissions}
 

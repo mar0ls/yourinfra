@@ -404,19 +404,23 @@ class AssistantSettings(models.Model):
     """The model connection saved in the application. The one row overrides the environment."""
     provider = models.CharField('Provider', max_length=10, default='off',
                                 choices=[('off', 'No model'), ('ollama', 'Ollama'),
-                                         ('vllm', 'vLLM or another OpenAI-compatible server'), ('openai', 'OpenAI')])
+                                         ('vllm', 'vLLM or another OpenAI-compatible server'), ('openai', 'OpenAI'),
+                                         ('deepseek', 'DeepSeek')])
     model = models.CharField('Model', max_length=200, blank=True)
     url = models.CharField('Server address', max_length=300, blank=True)
     token = models.TextField(blank=True, editable=False)  # encrypted, see infra.crypto
     agent = models.BooleanField('Agent', default=False)
     vision_model = models.CharField('Model for photos', max_length=200, blank=True)
+    cloud = models.BooleanField('External service allowed', default=False)
+    scan = models.BooleanField('Network scan', default=False)
 
     class Meta:
         verbose_name = 'assistant settings'
         verbose_name_plural = 'assistant settings'
 
     def __str__(self):
-        parts = [self.get_provider_display(), self.model, self.url, 'agent' if self.agent else '']
+        parts = [self.get_provider_display(), self.model, self.url, 'agent' if self.agent else '',
+                 'external allowed' if self.cloud else '', 'network scan' if self.scan else '']
         return ', '.join(part for part in parts if part)
 
 
