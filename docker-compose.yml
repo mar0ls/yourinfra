@@ -27,6 +27,13 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
+      YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      # ARP tables of other hosts for the scan (README, "Network scan").
+      YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
+      YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
+      # Sessions in the browser (README, "Remote sessions"): the address the browser uses and a shared key.
+      YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}
+      YOURINFRA_GUACAMOLE_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
       # External monitor (see README, "Monitoring"):
       # YOURINFRA_UPTIME_URL: http://monitor:8080
       # YOURINFRA_UPTIME_TOKEN: ""
@@ -47,6 +54,23 @@ services:
       interval: 30s
       timeout: 3s
       retries: 3
+
+  # Apache Guacamole for SSH, RDP and VNC in the browser: docker compose --profile remote up -d
+  guacd:
+    image: guacamole/guacd:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+  guacamole:
+    image: guacamole/guacamole:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+    depends_on: [guacd]
+    ports:
+      - "${YOURINFRA_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      GUACD_HOSTNAME: guacd
+      JSON_ENABLED: "true"
+      JSON_SECRET_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
 
   # PostgreSQL instead of SQLite (also set POSTGRES_HOST and POSTGRES_PASSWORD on the app):
   # db:
