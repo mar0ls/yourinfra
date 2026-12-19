@@ -95,6 +95,14 @@ def account_edit(request, pk):
     account = get_object_or_404(User, pk=pk)
     if not can_manage(request.user, account):
         raise PermissionDenied
+    if request.method == 'POST' and 'unlink_identity' in request.POST:
+        identity = account.sso_identities.filter(pk=request.POST['unlink_identity'] or 0).first()
+        if identity:
+            identity.delete()
+            audit.record('changed', account, detail='single sign-on identity unlinked')
+            messages.success(request, f'{account.get_username()} is no longer linked to {identity.subject}. '
+                                      'The next sign-in through the provider links it again by user name.')
+        return redirect('account_edit', pk=account.pk)
     data = request.POST if request.method == 'POST' else None
     status = 200
     with transaction.atomic():
@@ -118,7 +126,8 @@ def account_edit(request, pk):
                     messages.info(request, 'Nothing to save.')
                 return redirect('accounts')
             status = 400
-    return render(request, 'infra/account_form.html', form_context(form, creating=False), status=status)
+    context = {**form_context(form, creating=False), 'identities': account.sso_identities.all()}
+    return render(request, 'infra/account_form.html', context, status=status)
 
 
 @login_required

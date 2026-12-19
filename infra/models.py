@@ -117,6 +117,8 @@ class Address(models.Model):
         verbose_name = 'address'
         verbose_name_plural = 'addresses'
         constraints = [models.UniqueConstraint(fields=['device', 'ip'], name='unique_device_address')]
+        # Searches, duplicate checks, DHCP sync and scans look addresses up by value.
+        indexes = [models.Index(fields=['ip'], name='address_ip'), models.Index(fields=['mac'], name='address_mac')]
 
     def clean(self):
         if not self.ip and not self.mac:
@@ -302,6 +304,7 @@ class Observation(models.Model):
     class Meta:
         ordering = ['-timestamp']
         constraints = [models.UniqueConstraint(fields=['service', 'timestamp'], name='unique_service_sample')]
+        indexes = [models.Index(fields=['timestamp'], name='observation_time')]  # the 30-day cleanup
 
 
 class MonitorSync(models.Model):
@@ -387,6 +390,8 @@ class AuditEntry(models.Model):
         ordering = ['-timestamp', '-pk']
         verbose_name = 'audit log entry'
         verbose_name_plural = 'audit log'
+        indexes = [models.Index(fields=['timestamp', 'id'], name='audit_time'),
+                   models.Index(fields=['kind', 'object_id'], name='audit_record')]
 
     def __str__(self):
         return f'{self.get_action_display()} {self.kind}: {self.label}'
@@ -427,7 +432,7 @@ class AssistantSettings(models.Model):
     scan = models.BooleanField('Network scan', default=True)
     arp_hosts = models.TextField('ARP sources', blank=True, max_length=2000)
     time_limit = models.PositiveIntegerField('Seconds for one answer', blank=True, null=True,
-                                             validators=[MinValueValidator(30), MaxValueValidator(1800)])
+                                             validators=[MinValueValidator(30), MaxValueValidator(600)])
 
     class Meta:
         verbose_name = 'assistant settings'
@@ -451,3 +456,20 @@ class Conversation(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class SsoIdentity(models.Model):
+    """The account an identity at the OpenID Connect provider signs in to. `subject` never changes there."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='sso_identities')
+    issuer = models.CharField(max_length=300)
+    subject = models.CharField(max_length=255)
+    created = models.DateTimeField(auto_now_add=True)
+    last_used = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'single sign-on identity'
+        verbose_name_plural = 'single sign-on identities'
+        constraints = [models.UniqueConstraint(fields=['issuer', 'subject'], name='unique_sso_identity')]
+
+    def __str__(self):
+        return f'{self.user} ({self.subject} at {self.issuer})'

@@ -36,6 +36,17 @@
     pending.querySelector('.bubble').textContent = box().value;
     log.appendChild(pending);
     pending.scrollIntoView({block: 'nearest'});
+    // An agent answer can take minutes: show that the page is still waiting, and for how long at most.
+    var limit = Number(form.dataset.timeLimit);
+    if (!limit) return;
+    var clock = document.createElement('span');
+    clock.setAttribute('aria-hidden', 'true');  // outside the live region, or it would be read out every second
+    pending.appendChild(clock);
+    var started = Date.now();
+    var timer = setInterval(function () {
+      if (!clock.isConnected) { clearInterval(timer); return; }
+      clock.textContent = Math.round((Date.now() - started) / 1000) + ' s of at most ' + limit + ' s';
+    }, 1000);
   });
   window.addEventListener('pageshow', function () {
     document.querySelectorAll('.msg-pending').forEach(function (node) { node.remove(); });

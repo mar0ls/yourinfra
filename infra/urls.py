@@ -4,18 +4,21 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import accounts_views, api_views, assistant_views, audit_views, device_parts_views as parts, export_views, inventory_views
-from . import dhcp_views, remote, removal_views, token_views
+from . import dhcp_views, metrics, remote, removal_views, sso, token_views
 from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView, login_code, two_factor_settings
 from .health import healthz
 
 urlpatterns = [
     path('healthz/', healthz, name='healthz'),
+    path('metrics', metrics.metrics, name='metrics'),
     # Django admin ships its own sign-in view, which would bypass the throttle on /login/.
     path('admin/login/', RedirectView.as_view(pattern_name='login', query_string=True)),
     path('admin/', admin.site.urls),
     path('login/', ThrottledLoginView.as_view(), name='login'),
     path('login/code/', login_code, name='login_code'),
+    path('login/sso/', sso.start, name='sso_login'),
+    path('login/sso/callback/', sso.callback, name='sso_callback'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('two-factor/', two_factor_settings, name='two_factor'),
     path('password/', PasswordChange.as_view(), name='password_change'),

@@ -127,9 +127,9 @@ def scan_enabled():
 
 
 def time_limit():
-    """Seconds one question may take: the saved setting, or else YOURINFRA_AGENT_TIME_LIMIT."""
+    """Seconds one question may take: the saved setting, or else YOURINFRA_AGENT_TIME_LIMIT, at most 600."""
     saved = AssistantSettings.objects.filter(pk=1).values_list('time_limit', flat=True).first()
-    return max(saved or settings.AGENT_TIME_LIMIT, 30)
+    return min(max(saved or settings.AGENT_TIME_LIMIT, 30), settings.MAX_AGENT_TIME_LIMIT)
 
 
 def arp_sources():
@@ -195,7 +195,7 @@ def list_models(values, *, timeout=8):
     provider, _, url, token = model_config(values, need_model=False)
     url = url.replace('/api/chat', '/api/tags') if provider == 'ollama' else url.replace('/chat/completions', '/models')
     try:
-        result = request_json(url, token=token, timeout=timeout)
+        result = request_json(url, token=token, timeout=timeout, internet=provider in CLOUD)
     except HTTPError as exc:
         hint = ' Check the API key.' if exc.code in (401, 403) else ''
         raise ModelError(f'The server answered HTTP {exc.code} to the model list.{hint}') from None
@@ -263,7 +263,8 @@ def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context
 
 def _post(provider, url, token, payload, timeout):
     try:
-        return request_json(url, token=token, data=payload, timeout=timeout, max_bytes=128_000)
+        return request_json(url, token=token, data=payload, timeout=timeout, max_bytes=128_000,
+                            internet=provider in CLOUD)
     except HTTPError as exc:
         if provider != 'vllm' or exc.code not in (400, 422):
             raise

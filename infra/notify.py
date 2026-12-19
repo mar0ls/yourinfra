@@ -1,16 +1,13 @@
 """Outbound delivery for the attention digest: ntfy and SMTP e-mail."""
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.core.validators import validate_email
 
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+from .transport import NoRedirect, proxies
 
 
 def check_ntfy_url(url):
@@ -38,8 +35,8 @@ def send_ntfy(url, token, message, *, title='YourInfra attention'):
     if token:
         headers['Authorization'] = f'Bearer {token}'
     request = Request(url, data=message.encode('utf-8'), headers=headers, method='POST')
-    # Ignore proxies and redirects, as the other outbound requests do.
-    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=10) as response:
+    # No redirects. An https:// topic may go through HTTPS_PROXY (NO_PROXY applies); the proxy then sees no token.
+    with build_opener(proxies(url.startswith('https://')), NoRedirect()).open(request, timeout=10) as response:
         response.read(1024)
 
 

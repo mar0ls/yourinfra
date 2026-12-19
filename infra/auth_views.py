@@ -1,6 +1,6 @@
 import logging
-
 import time
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
@@ -16,7 +16,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from django.views.csrf import csrf_failure as default_csrf_failure
 
-from . import audit, throttle, totp, two_factor
+from . import audit, sso, throttle, totp, two_factor
 from .crypto import UnreadableSecret, unseal
 from .models import TwoFactor
 from .views import qr_svg
@@ -45,6 +45,9 @@ class ThrottledLoginView(LoginView):
     def form_valid(self, form):
         throttle.succeeded(self.attempt, self.locked)
         user = form.get_user()
+        if not sso.passwords_allowed(user):
+            form.add_error(None, f'Sign in with {settings.SSO_LABEL}. Passwords are kept for administrators.')
+            return self.form_invalid(form)
         if not two_factor.enabled(user):
             return super().form_valid(form)
         target = self.get_success_url()
@@ -62,6 +65,12 @@ class PasswordChange(PasswordChangeView):
 
     def get_form_kwargs(self):
         return {**super().get_form_kwargs(), 'label_suffix': ''}
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and not request.user.has_usable_password():
+            messages.info(request, f'Your account signs in with {settings.SSO_LABEL}, which keeps its password.')
+            return redirect('dashboard')
+        return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         # The form asks for the current password, so it needs the same protection against guessing.
@@ -156,6 +165,8 @@ def _confirmed_password(request):
     """Returns an error message, or None when the password is right or was given a short while ago."""
     if password_recent(request):
         return None
+    if not request.user.has_usable_password():
+        return f'Confirm who you are: sign in again with {settings.SSO_LABEL}.'
     attempt = throttle.for_account('confirm', request.user)
     wait, _ = throttle.reserve(attempt)
     if wait:
@@ -183,6 +194,8 @@ def _checked_code(request, check):
 @login_required
 @require_http_methods(['GET', 'HEAD', 'POST'])
 def two_factor_settings(request):
+    if not request.user.has_usable_password():
+        return render(request, 'infra/two_factor.html', {'sso_only': True})
     record = TwoFactor.objects.filter(user=request.user).first()
     active = record is not None and record.confirmed is not None
     context, error = {}, None

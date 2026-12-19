@@ -143,7 +143,7 @@ def collect(sources):
     table, errors = {}, []
     locations = [locate(source) for source in sources]  # the database is not read from the worker threads
     with ThreadPoolExecutor(len(sources)) as pool:
-        for (_, host, _), (found, problem) in zip(sources, pool.map(read_source, sources, locations)):
+        for (_, host, _), (found, problem) in zip(sources, pool.map(read_source, sources, locations), strict=True):
             if problem:
                 errors.append(f'{host}: {problem}')
             for ip, mac in found.items():

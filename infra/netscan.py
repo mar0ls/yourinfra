@@ -146,18 +146,18 @@ def services(addresses, gently=False, seconds=60):
     """
     targets = [(str(ip_address(address)), port) for address in addresses for port in SERVICE_PORTS]
     with ThreadPoolExecutor(GENTLE_WORKERS if gently else WORKERS) as pool:
-        opened = [target for target, state in zip(targets, pool.map(probe, targets)) if state]
+        opened = [target for target, state in zip(targets, pool.map(probe, targets), strict=True) if state]
     program = shutil.which('nerva')
     named = {}
     if program and opened:
         deadline = time.monotonic() + seconds
         with ThreadPoolExecutor(1 if gently else NERVA_AT_ONCE) as pool:
             answers = pool.map(lambda target: fingerprint(program, target, gently, deadline), opened)
-            named = {target: text for target, text in zip(opened, answers) if text is not None}
+            named = {target: text for target, text in zip(opened, answers, strict=True) if text is not None}
     # Nerva's answer is thin when it is only the protocol, or the status line of a page that wants a login.
     thin = [target for target in opened if named.get(target, '').partition(' ')[2] in ('', 'Unauthorized')]
     with ThreadPoolExecutor(1 if gently else NERVA_AT_ONCE) as pool:
-        for target, text in zip(thin, pool.map(lambda target: probes.identify(*target), thin)):
+        for target, text in zip(thin, pool.map(lambda target: probes.identify(*target), thin), strict=True):
             words = plain(text.removesuffix('?'))
             # A guess from the port number never replaces a protocol that was seen.
             if words and not (text.endswith('?') and named.get(target)):
@@ -184,7 +184,7 @@ def scan(network, remote=dict, excluded=(), gently=False):
     targets = [(host, port) for host in hosts for port in PORTS]
     answered = {}
     with ThreadPoolExecutor(GENTLE_WORKERS if gently else WORKERS) as pool:
-        for (host, port), state in zip(targets, pool.map(probe, targets)):
+        for (host, port), state in zip(targets, pool.map(probe, targets), strict=True):
             if state is not None:
                 answered.setdefault(host, [])
                 if state:

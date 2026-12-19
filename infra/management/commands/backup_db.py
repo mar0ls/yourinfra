@@ -63,6 +63,8 @@ class Command(BaseCommand):
         target = sqlite3.connect(path)
         try:
             source.backup(target)
+            # The live database uses WAL; the backup is one self-contained file.
+            target.execute('PRAGMA journal_mode=DELETE')
         finally:
             target.close()
         check = sqlite3.connect(path)

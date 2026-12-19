@@ -54,7 +54,7 @@
     </nav>
     <div class="sidebar-foot">
       <p class="nav-heading">Account</p>
-      <a class="nav-button" href="{% url 'password_change' %}"{% if current == 'password_change' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='key' %}<span>Change password</span></a>
+      {% if user.has_usable_password %}<a class="nav-button" href="{% url 'password_change' %}"{% if current == 'password_change' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='key' %}<span>Change password</span></a>{% endif %}
       <a class="nav-button" href="{% url 'api_tokens' %}"{% if current == 'api_tokens' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='copy' %}<span>API tokens</span></a>
       <a class="nav-button" href="{% url 'two_factor' %}"{% if current == 'two_factor' %} aria-current="page"{% endif %}>{% include 'infra/_icon.html' with name='shield' %}<span>Two-factor sign-in</span></a>
       <button type="button" class="nav-button needs-js" id="theme-toggle">{% include 'infra/_icon.html' with name='theme' %}<span id="theme-label">Theme: system</span></button>
