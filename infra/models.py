@@ -3,6 +3,7 @@ from ipaddress import ip_address, ip_network
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.utils import timezone
 
@@ -47,6 +48,7 @@ class Device(models.Model):
         ordering = ['name', 'pk']
         verbose_name = 'device'
         verbose_name_plural = 'devices'
+        permissions = [('connect_device', 'Can open a remote session to a device')]
 
     def __str__(self):
         return f'{self.name} [{self.asset_id}]'
@@ -224,6 +226,11 @@ class Subnet(models.Model):
     vlan = models.ForeignKey(Vlan, null=True, blank=True, on_delete=models.PROTECT, related_name='subnets')
     name = models.CharField('Name', max_length=80, blank=True)
     reservations = models.TextField('Reserved addresses and ranges', max_length=4000, blank=True, default='')
+    scan_policy = models.CharField('Network scan', max_length=8, default='services',
+                                   choices=[('services', 'Hosts, open ports and services'),
+                                            ('ports', 'Hosts and open ports'), ('off', 'Do not scan')])
+    scan_exclude = models.TextField('Addresses left out of the scan', max_length=4000, blank=True, default='')
+    scan_gently = models.BooleanField('Scan slowly', default=False)
 
     class Meta:
         ordering = ['cidr']
@@ -242,6 +249,10 @@ class Subnet(models.Model):
             reservation_ranges(network, self.reservations)
         except ValueError as exc:
             raise ValidationError({'reservations': str(exc)}) from exc
+        try:
+            reservation_ranges(network, self.scan_exclude)
+        except ValueError as exc:
+            raise ValidationError({'scan_exclude': str(exc)}) from exc
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -359,14 +370,15 @@ class ApiToken(models.Model):
 
 
 class AuditEntry(models.Model):
-    """One write to the inventory. Kept when the record or the account is removed."""
+    """One write to the inventory, or a session, scan or export. Kept when the record or the account is removed."""
     timestamp = models.DateTimeField('Time', auto_now_add=True)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name='+')
     actor_name = models.CharField('Account', max_length=150, blank=True)
     source = models.CharField(max_length=10, choices=[('web', 'Web'), ('api', 'API'), ('command', 'Command')])
     action = models.CharField(max_length=10, choices=[('created', 'Created'), ('changed', 'Changed'),
-                                                     ('removed', 'Removed')])
+                                                     ('removed', 'Removed'), ('opened', 'Session opened'),
+                                                     ('scanned', 'Scanned'), ('exported', 'Exported')])
     kind = models.CharField('Record type', max_length=40)
     object_id = models.CharField('Record ID', max_length=40)
     label = models.CharField('Record', max_length=200)
@@ -412,7 +424,10 @@ class AssistantSettings(models.Model):
     agent = models.BooleanField('Agent', default=False)
     vision_model = models.CharField('Model for photos', max_length=200, blank=True)
     cloud = models.BooleanField('External service allowed', default=False)
-    scan = models.BooleanField('Network scan', default=False)
+    scan = models.BooleanField('Network scan', default=True)
+    arp_hosts = models.TextField('ARP sources', blank=True, max_length=2000)
+    time_limit = models.PositiveIntegerField('Seconds for one answer', blank=True, null=True,
+                                             validators=[MinValueValidator(30), MaxValueValidator(1800)])
 
     class Meta:
         verbose_name = 'assistant settings'

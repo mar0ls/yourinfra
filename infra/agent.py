@@ -11,16 +11,19 @@ import secrets
 import time
 from collections import Counter
 from ipaddress import ip_address, ip_network
-from urllib.parse import urlsplit
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django import forms
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db.models import Count, Q
+from django.db.models.functions import Upper
 
-from . import macvendor, netscan
-from .assistant import ModelError, ReplyError, model_reply, parse_reply, vision_config
+from . import arpssh, audit, macvendor, netscan
+from .assistant import ModelError, ReplyError, arp_sources, model_reply, parse_reply, time_limit, vision_config
+from .evidence import (EVIDENCE_FIELDS, FIELD_LABELS, GROUNDED, MAC_TEXT, addresses_in, comparable_reading, grounded,
+                       labeled_readings, pad_macs, proposal_evidence, unclear_photo_fields, unused_addresses)
 from .forms import MAX_PORT_RANGE, expand_port_names
 from .importer import COLUMNS, check_row, describe_errors, plan_csv, rack_lookup
 from .ipam import address_capacity, free_addresses, occupants_by_network, reservation_ranges
@@ -37,28 +40,16 @@ PROPOSAL_SALT = 'infra.agent-proposal.v1'
 PROPOSAL_MAX_AGE = 15 * 60
 MAX_STEPS = 10  # tool calls; reminders and one malformed reply come on top
 EXTRA_REPLIES = 4
-TIME_LIMIT = 90  # seconds for one turn, all model calls included
+CALL_LIMIT = 60  # seconds for one model call, unless the time limit of a turn is raised
 OBSERVATION_LIMIT = 4000
 HISTORY_TURNS = 4
 # Notes are left out: pasted text could carry a secret into them unseen.
 DEVICE_ARGS = tuple(column for column in COLUMNS if column != 'notes')
 ASSET_PREFIX = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,19}')
-MAC_TEXT = re.compile(r'(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}(?![0-9a-f])')
-# Values a model could make up; each must appear in the person's text or in a tool result.
-GROUNDED = ('serial', 'service_tag', 'ip', 'mac')
-PHOTO_LABELS = {
-    'model': r'product name|model(?: no\.?)?',
-    'serial': r'serial(?: number)?|s/n|sn',
-    'service_tag': r'service tag',
-    'mac': r'mac(?: address| addr\.?)?',
-}
-EVIDENCE_FIELDS = ('model', 'serial', 'service_tag', 'mac')
 # A finish that claims a proposal the turn did not make, in the languages the prompt is likely to be answered in.
 CLAIMED_PROPOSAL = re.compile(r'propos|zapropon|przygotow|dodał|added|saved|zapisa', re.I)
 # A small model writes "ip=192.0.2.5" or "serial: X" as the query.
 FIELD_PREFIX = re.compile(r'\A\s*(?:ip|mac|serial|service[ _]tag|asset[ _]id|name|vendor|model)\s*[=:]\s*', re.I)
-NETWORK_TEXT = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}/\d{1,2}')
-IPV4_TEXT = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 
 
 class ToolError(Exception):
@@ -102,80 +93,6 @@ def continues_issued(asset_id, seen):
     return bool(match) and match[1].upper() in prefixes
 
 
-def grounded(key, value, seen):
-    text = seen.casefold()
-    if key == 'mac':
-        digits = re.sub(r'[^0-9a-f]', '', value.lower())
-        return any(re.sub(r'[^0-9a-f]', '', found) == digits for found in MAC_TEXT.findall(text))
-    if key == 'ip':
-        return value.casefold() in text
-    # A whole word, so that "5" does not count as found inside 192.0.2.5 or 4c:5e.
-    return re.search(rf'(?<!\w)(?<!\w[.:-]){re.escape(value.casefold())}(?!\w|[.:-]\w)', text) is not None
-
-
-def labeled_readings(text, key):
-    """Recognize common explicit labels in inventory text or a transcription."""
-    label = PHOTO_LABELS[key]
-    return re.findall(rf'^[ \t]*(?:{label})(?:[ \t]*[:=][ \t]*|[ \t]+)([^\r\n]*)',
-                      text, re.IGNORECASE | re.MULTILINE)
-
-
-def comparable_reading(key, value):
-    if key == 'mac' and '?' not in value:
-        return re.sub(r'[\s:.-]', '', value.casefold())
-    return value.strip().casefold()
-
-
-def unclear_photo_fields(text):
-    fields = []
-    for key in EVIDENCE_FIELDS:
-        values = {comparable_reading(key, entry) for entry in labeled_readings(text, key)}
-        if len(values) > 1 or any(not value or '?' in value for value in values):
-            fields.append(FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()))
-    return fields
-
-
-def proposal_evidence(plan, seen):
-    evidence = []
-    person = getattr(seen, 'person', seen)
-    for item in plan:
-        if item['action'] == 'skip':
-            continue
-        proposed = {**item['fields'], 'mac': item['mac']}
-        for key in EVIDENCE_FIELDS:
-            value = proposed.get(key)
-            if not value:
-                continue
-            line = next((line.strip() for line in person.splitlines() if grounded(key, value, line)), '')
-            origin = 'Your input or photo transcription'
-            if not line:
-                origin = 'Inventory lookup'
-                line = value
-            elif len(line) > 240:
-                line = value
-            evidence.append((item['asset_id'], FIELD_LABELS.get(key, key.replace('_', ' ').capitalize()),
-                             origin, line))
-    return evidence
-
-
-def addresses_in(text):
-    found = []
-    for value in IPV4_TEXT.findall(text):
-        try:
-            found.append(str(ip_address(value)))
-        except ValueError:
-            pass
-    found += [':'.join(re.findall('..', re.sub(r'[^0-9a-f]', '', mac))) for mac in MAC_TEXT.findall(text.lower())]
-    return list(dict.fromkeys(found))
-
-
-def unused_addresses(question, proposals):
-    """Addresses in the person's text that none of the proposals records."""
-    question = NETWORK_TEXT.sub(' ', question)  # 192.0.2.0/24 names a network, not a device
-    used = ' '.join(proposal.get('used', '') for proposal in proposals)
-    return [value for value in addresses_in(question) if value not in addresses_in(used)]
-
-
 def device_summary(device):
     return {'asset_id': device.asset_id, 'name': device.name, 'vendor': device.vendor, 'model': device.model,
             'serial': device.serial, 'service_tag': device.service_tag, 'position': device.position,
@@ -191,7 +108,21 @@ def search_devices(user, args, seen=''):
         raise ToolError('Give a query.')
     devices = list(Device.objects.select_related('rack').prefetch_related('addresses')
                    .filter(device_filter(query, Address)).distinct().order_by('name', 'pk')[:11])
-    return {'devices': [device_summary(device) for device in devices[:10]], 'more': len(devices) > 10}
+    result = {'devices': [device_summary(device) for device in devices[:10]], 'more': len(devices) > 10}
+    if not devices:
+        # "The serial of SRV-01 is X": a small model searches for X, finds nothing and gives up.
+        named = named_devices(getattr(seen, 'person', seen))
+        if named:
+            result['named_by_the_person'] = [device_summary(device) for device in named]
+    return result
+
+
+def named_devices(text):
+    words = {word.upper() for word in re.findall(r'\b[A-Za-z][A-Za-z0-9_]{0,19}-\d+\b', text)}
+    if not words:
+        return []
+    return list(Device.objects.annotate(upper=Upper('asset_id')).filter(upper__in=list(words)[:5])
+                .prefetch_related('addresses'))
 
 
 def get_device(user, args, seen=''):
@@ -253,11 +184,12 @@ def free_ips(user, args, seen=''):
     subnet = Subnet.objects.filter(cidr=cidr).first()
     if subnet is None:
         raise ToolError('This network is not recorded. Use list_networks.')
-    count = min(max(int(args.get('count', 1) or 1), 1), 10)
+    count = min(max(int(args.get('count', 5) or 5), 1), 10)
     inside = occupants_by_network(Address.objects.filter(ip__isnull=False))
     return {'network': cidr, 'unrecorded': free_addresses(subnet.network, inside(subnet.network), count,
                                                     reservations=reservation_ranges(subnet.network, subnet.reservations)),
-            'note': 'Recorded IPs and configured reservations are skipped. Check for undocumented hosts and DHCP pools.'}
+            'note': 'These are only the lowest ones, not all. Recorded IPs and configured reservations are skipped. '
+                    'Check for undocumented hosts and DHCP pools.'}
 
 
 def next_asset_id(user, args, seen=''):
@@ -288,8 +220,6 @@ def prefixes_in_use():
 
 
 MAX_DEVICES = 50
-FIELD_LABELS = {'asset_id': 'Asset ID', 'name': 'Name', 'service_tag': 'Service Tag', 'start_u': 'Start unit',
-                'height_u': 'Height (U)', 'warranty_until': 'Warranty until', 'management_url': 'Management URL'}
 
 
 def prepare_row(args, seen, ignored):
@@ -429,8 +359,30 @@ def device_card(user, rows, ignored, seen, recorded=()):
 
 
 def propose_device(user, args, seen=''):
+    # A small model adds a pasted list one device at a time and without IDs. Its place among the MAC
+    # addresses of the text gives each one a number of its own, the same if it is proposed again.
+    macs = list(dict.fromkeys(re.sub(r'[^0-9a-f]', '', mac) for mac in
+                              MAC_TEXT.findall(getattr(seen, 'person', seen).lower())))
+    mac = re.sub(r'[^0-9a-f]', '', str(args.get('mac', '')).lower())
+    if not args.get('asset_id') and len(macs) > 1 and mac in macs:
+        [args], seen = with_asset_ids(user, [args], seen, skip=macs.index(mac))
     ignored = []
     return device_card(user, [prepare_row(args, seen, ignored)], ignored, seen)
+
+
+def with_asset_ids(user, given, seen, *, skip=0):
+    """Number the devices of a list that came without an asset ID; the card shows the IDs before saving."""
+    missing = [index for index, device in enumerate(given) if isinstance(device, dict) and not device.get('asset_id')]
+    if not missing:
+        return given, seen
+    found = next_asset_id(user, {'prefix': 'DEV', 'count': skip + len(missing)})
+    asset_ids = (found.get('asset_ids') or [found['asset_id']])[skip:]
+    given = list(given)
+    for index, asset_id in zip(missing, asset_ids):
+        given[index] = {**given[index], 'asset_id': asset_id}
+    issued = ' '.join(f'"{asset_id}"' for asset_id in asset_ids)
+    return given, Seen(f'{seen}\n{issued}', getattr(seen, 'person', seen), photo_text=getattr(seen, 'photo_text', ''),
+                       written=getattr(seen, 'written', ''))
 
 
 def propose_devices(user, args, seen=''):
@@ -438,6 +390,7 @@ def propose_devices(user, args, seen=''):
     if not isinstance(given, list) or not 1 <= len(given) <= MAX_DEVICES:
         raise ToolError(f'devices is a list of 1 to {MAX_DEVICES} device objects.')
     rows, ignored, recorded, problems = [], [], [], []
+    given, seen = with_asset_ids(user, given, seen)
     for index, device in enumerate(given, 1):
         try:
             row = prepare_row(device, seen, ignored)
@@ -509,33 +462,74 @@ SCAN_HINT = ('You cannot scan the network in this question. If the person asks f
              'to tick "Scan the network" below the question (an administrator enables it in Assistant settings).')
 
 
+def compare_with_records(hosts):
+    """(hosts to propose, what no longer matches the records). Addresses move; a card only fills gaps."""
+    records = list(Address.objects.select_related('device').filter(
+        Q(ip__in=[host['ip'] for host in hosts]) | Q(mac__in=[host['mac'] for host in hosts if host['mac']])))
+    new, notices = [], []
+    for host in hosts:
+        same_mac = [record for record in records if host['mac'] and record.mac == host['mac']]
+        same_ip = [record for record in records if record.ip == host['ip']]
+        if same_mac:
+            if not any(record.ip == host['ip'] for record in same_mac):
+                record = same_mac[0]
+                notices.append(f'{record.device.asset_id} ({host["mac"]}) is recorded at {record.ip or "no IP"} '
+                               f'and now answers at {host["ip"]}.')
+            continue
+        others = [record for record in same_ip if record.mac]
+        if same_ip and not (host['mac'] and len(others) == len(same_ip)):
+            continue  # nothing to tell the two apart
+        if same_ip:
+            notices.append(f'{host["ip"]} is recorded for {others[0].device.asset_id} ({others[0].mac}), '
+                           f'but {host["mac"]} answers there: replaced hardware or another device.')
+        new.append(host)
+    return new, notices
+
+
 def scan_network(user, args, seen=''):
     try:
         cidr = str(ip_network(str(args.get('network', '')).strip(), strict=True))
     except ValueError:
         raise ToolError('network is a CIDR from list_networks, e.g. 192.0.2.0/24.') from None
-    if not Subnet.objects.filter(cidr=cidr).exists():
+    subnet = Subnet.objects.filter(cidr=cidr).first()
+    if subnet is None:
         raise ToolError('This network is not recorded. Only recorded networks are scanned; use list_networks.')
+    if subnet.scan_policy == 'off':
+        raise ToolError('Scanning is turned off for this network in its settings under Networks.')
     log.info('network scan network=%s user=%r', cidr, user.get_username())
+    unread = []
+
+    def read_sources():
+        table, errors = arpssh.collect(arp_sources())
+        unread.extend(errors)
+        return table
+
     try:
-        hosts = netscan.scan(netscan.private_network(cidr))
+        network = netscan.private_network(cidr)
+        excluded = reservation_ranges(network, subnet.scan_exclude)
+        hosts = netscan.scan(network, read_sources, excluded, subnet.scan_gently)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
-    known_ips = set(Address.objects.filter(ip__in=[host['ip'] for host in hosts]).values_list('ip', flat=True))
-    known_macs = set(Address.objects.filter(mac__in=[host['mac'] for host in hosts if host['mac']])
-                     .values_list('mac', flat=True))
-    new = [host for host in hosts if host['ip'] not in known_ips and host['mac'] not in known_macs]
-    counted = f'{len(hosts)} host(s) answered in {cidr}, {len(hosts) - len(new)} already recorded'
+    audit.record('scanned', subnet, f'{len(hosts)} host(s) found')
+    unread = ' '.join(f'Not read: {error}.' for error in unread)
+    new, notices = compare_with_records(hosts)
+    counted = f'{len(hosts)} host(s) found in {cidr}, {len(hosts) - len(new)} already recorded'
     if not new:
-        return {'result': f'{counted}; nothing to propose.'}
+        return {'result': f'{counted}; nothing to propose. {unread}'.strip(), 'notices': notices}
     # The rows are built here rather than by the model, which garbles long lists of addresses.
     asset_ids = next_asset_id(user, {'prefix': SCAN_PREFIX, 'count': min(len(new), MAX_DEVICES)})
     asset_ids = asset_ids.get('asset_ids') or [asset_ids['asset_id']]
+    found, unknown = {}, ''
+    if subnet.scan_policy == 'services':
+        found, unknown = netscan.services([host['ip'] for host in new[:MAX_DEVICES]], subnet.scan_gently,
+                                          max(time_limit() // 2, 30))
     rows = []
     for asset_id, host in zip(asset_ids, new):
         name = host['name'].split('.')[0][:120]
         row = {'asset_id': asset_id, 'name': name if any(char.isalnum() for char in name) else host['ip'],
                'ip': host['ip'], 'role': 'lan', **({'mac': host['mac']} if host['mac'] else {})}
+        if host['ip'] in found:
+            row['notes'] = f'Services seen by a scan: {", ".join(found[host["ip"]])}'
         try:
             rows.append(check_row(row, {}))
         except ValidationError:
@@ -545,8 +539,18 @@ def scan_network(user, args, seen=''):
     ports = [f'{host["ip"]}: {", ".join(map(str, host["ports"]))}' for host in new[:MAX_DEVICES] if host['ports']]
     if ports:
         result['proposal']['lines'].append(('Open ports', '; '.join(ports)))
+    if len(rows) > 1:  # the card of a single device shows its notes
+        result['proposal']['lines'] += [(f'Services on {ip}', ', '.join(entries)) for ip, entries in found.items()]
+    if unknown:
+        result['proposal']['lines'].append(('Services', f'incomplete: {unknown}'))
     more = f' Only the first {MAX_DEVICES} are on the card.' if len(new) > MAX_DEVICES else ''
-    result['result'] = f'{counted}, {len(new)} new.{more}'
+    seen_by = {}
+    for host in new[:MAX_DEVICES]:
+        if host['seen_by']:
+            seen_by.setdefault(host['seen_by'], []).append(host['ip'])
+    result['proposal']['lines'] += [(f'In the ARP table of {name}', ', '.join(ips)) for name, ips in seen_by.items()]
+    result['result'] = f'{counted}, {len(new)} new.{more} {unread}'.strip()
+    result['notices'] = notices
     return result
 
 
@@ -712,6 +716,7 @@ def history_messages(thread):
 
 
 def run(config, user, question, thread=(), online=False, *, photo_text='', written='', scan=False):
+    question, written = pad_macs(question), pad_macs(written)
     tools = available_tools(user)
     if not scan:
         tools.pop(SCAN_TOOL, None)
@@ -729,17 +734,21 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
         seen.append(looked_up)
     result = {'summary': '', 'steps': [], 'proposals': [], 'stopped': '',
               'unclear_photo_fields': unclear_photo_fields(photo_text)}
-    deadline = time.monotonic() + TIME_LIMIT
+    limit = time_limit()
+    call_limit = max(CALL_LIMIT, limit * 2 // 3)
+    deadline = time.monotonic() + limit
     repeats, malformed, nudged = Counter(), 0, set()
     failed = {}  # propose_* tools whose last call was refused
-    scanned = False  # the scan made the card for its hosts
+    notices = []
+    scanned = ''  # what the scan found, once it has made the card for its hosts
+    unscanned = ''  # why a scan the model asked for did not run
     for _ in range(MAX_STEPS + EXTRA_REPLIES):
         remaining = deadline - time.monotonic()
         if remaining < 5:
             result['stopped'] = 'The time limit for one question was reached.'
             break
         try:
-            content = model_reply(config, system, messages, max_tokens=1500, timeout=min(remaining, 60), context=16384)
+            content = model_reply(config, system, messages, max_tokens=1500, timeout=min(remaining, call_limit), context=16384)
             action = parse_reply(content)
             if not isinstance(action, dict) or not isinstance(action.get('tool'), str) or \
                     not isinstance(action.get('args', {}), dict):
@@ -747,8 +756,10 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
         except ModelError as exc:
             result['stopped'] = str(exc)
             break
-        except OSError:
-            result['stopped'] = 'The model could not be reached.'
+        except OSError as exc:
+            slow = isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
+            result['stopped'] = ('The model did not answer in time. Use a faster model, or raise the time '
+                                 'limit in Assistant settings.' if slow else 'The model could not be reached.')
             break
         except ValueError as exc:
             if malformed:
@@ -791,8 +802,6 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
             result['stopped'] = 'The model repeated the same step; stopped.'
             break
         tool = tools.get(name)
-        if name == SCAN_TOOL:
-            tools.pop(SCAN_TOOL, None)  # one scan for each question
         try:
             if scanned and name in ('propose_device', 'propose_devices'):
                 raise ToolError('The card for the scanned hosts is ready. Finish now.')
@@ -803,6 +812,11 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
             observation = {'error': str(exc)}
         except (TypeError, ValueError, OverflowError):  # int() of 1e999 overflows
             observation = {'error': 'Invalid arguments. Check the tool description.'}
+        notices += observation.get('notices', [])
+        if name == SCAN_TOOL and tool is not None:
+            unscanned = observation.get('error', '')
+            if not unscanned:
+                tools.pop(SCAN_TOOL)  # one scan for each question; a refused call may be corrected
         if name.startswith('propose_') and not (scanned and name in ('propose_device', 'propose_devices')):
             if 'error' in observation:
                 failed[name] = observation['error'][:200]
@@ -821,7 +835,7 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
                                        'note': 'Shown to the person to save or ignore. Not saved yet.'}
             if name == SCAN_TOOL:
                 # A small model proposes the hosts again, with made-up fields, over the card built here.
-                scanned = True
+                scanned = observation['result']
                 del observation['proposal']['lines']
         result['steps'].append({'tool': name, 'args': json.dumps(args, ensure_ascii=False)[:200], 'result': brief(observation)})
         messages.append({'role': 'assistant', 'content': content})
@@ -830,8 +844,13 @@ def run(config, user, question, thread=(), online=False, *, photo_text='', writt
         messages.append({'role': 'user', 'content': 'OBSERVATION: ' + observed})
     else:
         result['stopped'] = 'The step limit for one question was reached.'
+    if scanned and result['stopped']:
+        # The card is complete: that the model had no time left to comment on it is not a failure.
+        result['summary'], result['stopped'] = result['summary'] or scanned, ''
     if result['proposals']:
         result['unused'] = unused_addresses(question, result['proposals'])
     result['failed'] = list(failed.values())
     result['vendors'] = vendors
+    result['notices'] = notices
+    result['unscanned'] = unscanned
     return result

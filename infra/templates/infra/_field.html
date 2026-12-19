@@ -1,6 +1,6 @@
 <div class="field{% if field.errors %} field-invalid{% endif %}">
-  {{ field.label_tag }}
-  {{ field }}
+  {% if field.widget_type == 'checkbox' %}<label class="check">{{ field }} {{ field.label }}</label>{% else %}{{ field.label_tag }}
+  {{ field }}{% endif %}
   {% if field.help_text %}<div class="muted">{{ field.help_text }}</div>{% endif %}
   {% for error in field.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
 </div>

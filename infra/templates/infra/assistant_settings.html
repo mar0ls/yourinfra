@@ -21,8 +21,12 @@
   </section>
   <section class="panel" aria-labelledby="agent-title"><h2 id="agent-title">Agent</h2>
     <label class="check">{{ form.agent }} {{ form.agent.label }}</label>
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.time_limit %}</div>
     <div class="form-grid single">{% include 'infra/_field.html' with field=form.vision_model %}</div>
-    <label class="check">{{ form.scan }} {{ form.scan.label }}</label>
+    {% if scan_forbidden %}<p class="muted">The network scan is turned off by <code>YOURINFRA_SCAN=0</code>.</p>{% else %}<label class="check">{{ form.scan }} {{ form.scan.label }}</label>{% endif %}
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.arp_hosts %}</div>
+    {% for source in sources %}<p><button class="button ghost" name="forget" value="{{ source }}">Forget host key of {{ source }}</button></p>{% endfor %}
+    {% if not ssh_key %}<p class="muted">ARP sources need an SSH key: set <code>YOURINFRA_SSH_KEY</code> to its file.</p>{% endif %}
   </section>
   {% if not password_recent %}<section class="panel" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm</h2>
     <div class="form-grid single"><div class="field"><label for="id_password">Current password</label><input type="password" name="password" id="id_password" autocomplete="current-password" required></div></div>

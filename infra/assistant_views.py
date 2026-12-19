@@ -1,5 +1,7 @@
 """Model settings of the assistant, edited by administrators."""
+import logging
 import os
+import re
 import socket
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -13,11 +15,16 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from . import audit
+from .arpssh import forget_host_key, key_file, parse_sources
 from .assistant import (CLOUD, ModelError, ReplyError, cloud_allowed, cloud_forbidden, current_values, environment_values,
-                        list_models, model_config, model_reply, parse_reply)
+                        list_models, model_config, model_reply, parse_reply, scan_forbidden)
 from .auth_views import _confirmed_password, password_recent
 from .crypto import UnreadableSecret, seal, unseal
 from .models import AssistantSettings
+
+
+log = logging.getLogger('infra.auth')
 
 
 class AssistantSettingsForm(forms.ModelForm):
@@ -30,11 +37,15 @@ class AssistantSettingsForm(forms.ModelForm):
 
     class Meta:
         model = AssistantSettings
-        fields = ('provider', 'model', 'url', 'agent', 'vision_model', 'cloud', 'scan')
+        fields = ('provider', 'model', 'url', 'agent', 'time_limit', 'vision_model', 'cloud', 'scan', 'arp_hosts')
+        widgets = {'arp_hosts': forms.Textarea(attrs={'rows': 3, 'spellcheck': 'false'})}
         labels = {'agent': 'Agent: works through tools and proposes changes as cards',
                   'cloud': 'Allow an external service: questions and inventory records are sent to it',
                   'scan': 'Let the agent scan recorded private networks when a person asks for it'}
-        help_texts = {'model': 'Load the list from the server, or type the name, e.g. qwen3.5:4b.',
+        help_texts = {'time_limit': 'From 30 to 1800. Blank for the default, 90 unless the environment sets another. '
+                                    'A reasoning model on a slow computer can need 600.',
+                      'arp_hosts': 'One user@host or user@host:port per line. A scan reads their ARP tables over SSH.',
+                      'model': 'Load the list from the server, or type the name, e.g. qwen3.5:4b.',
                       'url': 'Blank for the default on this host (from a container use host.docker.internal). '
                              'Not used by OpenAI and DeepSeek.',
                       'vision_model': 'Optional. A model that reads photos of labels, on the same server.'}
@@ -48,6 +59,14 @@ class AssistantSettingsForm(forms.ModelForm):
 
     def clean_url(self):
         return self.cleaned_data['url'].strip().rstrip('/')
+
+    def clean_arp_hosts(self):
+        text = self.cleaned_data['arp_hosts'].strip()
+        try:
+            parse_sources(text)
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
+        return text
 
     def clean(self):
         data = super().clean()
@@ -138,6 +157,14 @@ def test_connection(data):
     return True, f'The model {config[1]} answered.'
 
 
+def saved_sources(saved):
+    try:
+        text = saved.arp_hosts if saved else environment_values()['arp_hosts']
+        return [entry for entry in re.split(r'[\s,]+', text.strip()) if entry and parse_sources(entry)]
+    except ValueError:
+        return []
+
+
 @sensitive_post_parameters('password', 'new_token')
 @never_cache
 @login_required
@@ -155,6 +182,16 @@ def assistant_settings(request):
         error = _confirmed_password(request)
         if error:
             context['error'], status = error, 400
+        elif request.POST.get('forget'):
+            entry = request.POST['forget']
+            if entry in saved_sources(saved):
+                forgotten = forget_host_key(parse_sources(entry)[0])
+                log.info('ssh host key forgotten source=%s user=%r', entry, request.user.get_username())
+                if forgotten:
+                    audit.write('changed', 'assistant settings', '1', f'SSH host key of {entry} forgotten')
+                messages.success(request, f'Host key of {entry} forgotten. The next scan trusts what it shows.'
+                                 if forgotten else f'No host key of {entry} was stored.')
+            return redirect('assistant_settings')
         elif action == 'reset':
             if saved:
                 saved.delete()
@@ -185,6 +222,7 @@ def assistant_settings(request):
             pass
     if names:
         form.offer(names, keep_current=request.method != 'POST')
-    context.update(saved=saved, form=form, has_token=bool(saved and saved.token), cloud_forbidden=cloud_forbidden(),
+    context.update(saved=saved, form=form, has_token=bool(saved and saved.token), cloud_forbidden=cloud_forbidden(), scan_forbidden=scan_forbidden(),
+                   ssh_key=bool(key_file()), sources=saved_sources(saved),
                    password_recent=password_recent(request))
     return render(request, 'infra/assistant_settings.html', context, status=status)

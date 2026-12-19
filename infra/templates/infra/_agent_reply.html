@@ -5,6 +5,10 @@
   {% if agent_result.vendors %}<details class="agent-steps"><summary>MAC vendors looked up online ({{ agent_result.vendors|length }})</summary>
     <ul>{% for item in agent_result.vendors %}<li><code>{{ item.mac }}</code> {{ item.vendor }} <span class="muted">({{ item.note }})</span></li>{% endfor %}</ul></details>{% endif %}
   {% if agent_result.summary %}<p class="agent-summary">{{ agent_result.summary|linebreaksbr }}</p>{% endif %}
+  {% if agent_result.unscanned %}<p class="alert alert-warning" role="status">The network was not scanned: {{ agent_result.unscanned }}</p>{% endif %}
+  {% if agent_result.notices %}<div class="alert alert-warning" role="status"><div><strong>The network differs from the records</strong>
+    <ul>{% for notice in agent_result.notices %}<li>{{ notice }}</li>{% endfor %}</ul>
+    Change the address on the device page, or upload the leases under DHCP sync.</div></div>{% endif %}
   {% if agent_result.failed %}<p class="alert alert-warning" role="status">No change was prepared: {{ agent_result.failed|join:" " }}</p>{% endif %}
   {% if agent_result.unused %}<p class="alert alert-warning" role="status">Not used from your text: {{ agent_result.unused|join:", " }}. Ask again or add them on the device page.</p>{% endif %}
   {% if agent_result.stopped %}<p class="alert alert-warning" role="status">{{ agent_result.stopped }}</p>{% endif %}

@@ -77,6 +77,7 @@ def _count(name, default):
 RATE_LIMIT = _count('YOURINFRA_RATE_LIMIT', 600)                # per client address
 API_RATE_LIMIT = _count('YOURINFRA_API_RATE_LIMIT', 120)        # per API account
 ASSISTANT_RATE_LIMIT = _count('YOURINFRA_ASSISTANT_RATE_LIMIT', 20)  # questions per account
+AGENT_TIME_LIMIT = _count('YOURINFRA_AGENT_TIME_LIMIT', 90)         # seconds for one agent question
 API_FAILURE_LIMIT = 20                                          # refused tokens per address in five minutes
 REQUIRE_TWO_FACTOR = os.getenv('YOURINFRA_REQUIRE_2FA') == '1'
 LOGGING = {

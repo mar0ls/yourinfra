@@ -8,6 +8,9 @@ from typing import Literal, overload
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
+from django.conf import settings
+
+from .arpssh import parse_sources
 from .crypto import UnreadableSecret, unseal
 from .models import AssistantSettings
 from .transport import request_json
@@ -78,7 +81,7 @@ def environment_values():
     return {'provider': provider, 'model': os.getenv('YOURINFRA_MODEL', ''), 'url': os.getenv('YOURINFRA_AI_URL', ''),
             'token': os.getenv(token, '') if token else '', 'agent': os.getenv('YOURINFRA_AGENT') == '1',
             'vision_model': os.getenv('YOURINFRA_VISION_MODEL', ''), 'cloud': False,
-            'scan': os.getenv('YOURINFRA_SCAN') == '1'}
+            'scan': os.getenv('YOURINFRA_SCAN') != '0', 'arp_hosts': os.getenv('YOURINFRA_ARP_HOSTS', '')}
 
 
 def current_values():
@@ -95,7 +98,8 @@ def current_values():
     elif saved.provider in CLOUD:
         token = os.getenv(CLOUD[saved.provider][1], '')
     return {'provider': saved.provider, 'model': saved.model, 'url': saved.url, 'token': token,
-            'agent': saved.agent, 'vision_model': saved.vision_model, 'cloud': saved.cloud, 'scan': saved.scan}
+            'agent': saved.agent, 'vision_model': saved.vision_model, 'cloud': saved.cloud, 'scan': saved.scan,
+            'arp_hosts': saved.arp_hosts}
 
 
 def cloud_forbidden():
@@ -109,11 +113,30 @@ def cloud_allowed(values=None):
     return os.getenv('YOURINFRA_ALLOW_CLOUD') == '1' or bool(values and values.get('cloud'))
 
 
+def scan_forbidden():
+    return os.getenv('YOURINFRA_SCAN') == '0'
+
+
 def scan_enabled():
+    if scan_forbidden():
+        return False
     try:
         return bool(current_values()['scan'])
     except ValueError:
         return False
+
+
+def time_limit():
+    """Seconds one question may take: the saved setting, or else YOURINFRA_AGENT_TIME_LIMIT."""
+    saved = AssistantSettings.objects.filter(pk=1).values_list('time_limit', flat=True).first()
+    return max(saved or settings.AGENT_TIME_LIMIT, 30)
+
+
+def arp_sources():
+    try:
+        return parse_sources(current_values()['arp_hosts'])
+    except ValueError:
+        return []
 
 
 def model_config(values=None, *, need_model=True):
@@ -185,7 +208,7 @@ def list_models(values, *, timeout=8):
 
 
 def model_content(config, system, question):
-    return model_reply(config, system, [{'role': 'user', 'content': question}])
+    return model_reply(config, system, [{'role': 'user', 'content': question}], timeout=time_limit())
 
 
 def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context=None, images=()):

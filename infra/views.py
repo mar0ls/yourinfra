@@ -457,8 +457,11 @@ def assistant(request):
             except ValidationError as exc:
                 context['error'] = '; '.join(exc.messages)
                 status = 400
-            except (OSError, ValueError, TypeError):
-                context['error'] = 'Diagnostics failed. Try again or open the availability panel.'
+            except (OSError, ValueError, TypeError) as exc:
+                slow = isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
+                context['error'] = ('The model did not answer in time. Use a faster model, or raise the time limit in '
+                                    'Assistant settings.' if slow else
+                                    'Diagnostics failed. Try again or open the availability panel.')
                 status = 400
         else:
             try:
@@ -518,7 +521,8 @@ def diagnostic_context(config, question, *, device=None):
         query = diagnostic_action(config, question, 'lookup')
         devices = list(inventory(query)[:2]) if query else []
         if len(devices) != 1:
-            raise ValidationError('Provide the exact identifier of a single device, for example its asset ID.')
+            raise ValidationError('Provide the exact identifier of a single device, for example its asset ID. '
+                                  'To look for new devices, untick Local diagnostics and tick Scan the network.')
         device = devices[0]
     hours = diagnostic_action(config, question, 'history')
     until = timezone.now()

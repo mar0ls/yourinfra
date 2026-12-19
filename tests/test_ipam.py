@@ -11,7 +11,7 @@ class Ipam(TestCase):
         self.client.force_login(self.operator)
 
     def add_subnet(self, cidr, name='', vlan=''):
-        return self.client.post('/admin/infra/subnet/add/', {'cidr': cidr, 'name': name, 'vlan': vlan, '_save': '1'})
+        return self.client.post('/admin/infra/subnet/add/', {'cidr': cidr, 'scan_policy': 'services', 'name': name, 'vlan': vlan, '_save': '1'})
 
     def add_vlan(self, number, name='Server room'):
         return self.client.post('/admin/infra/vlan/add/', {'id': number, 'name': name, '_save': '1'})
