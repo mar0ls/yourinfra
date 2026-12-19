@@ -16,6 +16,7 @@ INFRA_PERMISSIONS = Permission.objects.none()  # replaced in __init__ so migrati
 # permissions belong to /admin/ and Django internals and would only confuse this form.
 MANAGED_CODENAMES = frozenset({
     'view_device', 'add_device', 'change_device', 'delete_device',
+    'connect_device',
     'view_address', 'add_address', 'change_address', 'delete_address',
     'view_rack', 'add_rack', 'change_rack', 'delete_rack',
     'view_subnet', 'add_subnet', 'change_subnet', 'delete_subnet',

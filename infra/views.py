@@ -34,6 +34,7 @@ from .importer import apply_csv, parse_csv, plan_csv
 from .ipam import address_capacity, occupants_by_network, reservation_ranges
 from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
+from .remote import guacamole, main_address
 from .rules import STATE_PRIORITY, free_rack_starts
 
 SERVICE_LIMIT = 100
@@ -151,7 +152,11 @@ def availability(request):
 def device_detail(request, pk):
     device = get_object_or_404(Device.objects.select_related('rack'), pk=pk)
     context = {'device': device, 'changes': device.changes.select_related('actor')[:5],
-               'addresses': address_rows(device, request.user)}
+               'addresses': address_rows(device, request.user), 'gateway': bool(guacamole())}
+    target = main_address(row['address'] for row in context['addresses'])
+    if target:
+        host = f'[{target.ip}]' if ':' in target.ip else target.ip
+        context.update(target=target, target_host=host)
     if request.user.has_perm('infra.view_service'):
         context.update(services_context([device]))
         history = []

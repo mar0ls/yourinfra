@@ -60,6 +60,26 @@
     if (event.target.closest('[data-print]')) window.print();
   });
 
+  // The login for SSH and RDP stays in this browser; without one, a program uses the local account name.
+  var login = document.querySelector('[data-login]');
+  if (login) {
+    var key = 'login-' + login.dataset.login;
+    var ssh = document.querySelector('[data-ssh]');
+    var rdp = document.querySelector('[data-rdp]');
+    var file = rdp.getAttribute('href');
+    var apply = function () {
+      var name = login.value.trim();
+      // A leading dash would reach the SSH program as an option.
+      var safe = /^\w[\w.-]*$/.test(name) ? name + '@' : '';
+      ssh.setAttribute('href', 'ssh://' + safe + ssh.dataset.ssh);
+      rdp.setAttribute('href', name ? file + '?user=' + encodeURIComponent(name) : file);
+      try { localStorage.setItem(key, name); } catch (error) { /* used on this page only */ }
+    };
+    try { login.value = localStorage.getItem(key) || ''; } catch (error) { /* starts empty */ }
+    login.addEventListener('input', apply);
+    apply();
+  }
+
   // A second tap on Save while the first request is still on its way would be refused as a conflict.
   document.addEventListener('submit', function (event) {
     var form = event.target;

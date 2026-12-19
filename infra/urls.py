@@ -4,7 +4,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import accounts_views, api_views, assistant_views, audit_views, device_parts_views as parts, export_views, inventory_views
-from . import dhcp_views, removal_views, token_views
+from . import dhcp_views, remote, removal_views, token_views
 from . import network_views as networks, views
 from .auth_views import PasswordChange, ThrottledLoginView, login_code, two_factor_settings
 from .health import healthz
@@ -33,6 +33,8 @@ urlpatterns = [
     path('devices/<int:pk>/delete/', removal_views.device_delete, name='device_delete'),
     path('devices/<int:pk>/note/', inventory_views.device_note, name='device_note'),
     path('devices/<int:pk>/', views.device_detail, name='device'),
+    path('devices/<int:pk>/connect/<int:address_pk>/rdp-file/', remote.rdp_file, name='device_rdp_file'),
+    path('devices/<int:pk>/connect/<int:address_pk>/<slug:protocol>/', remote.connect, name='device_connect'),
     path('devices/<int:pk>/card/', views.device_card, name='device_card'),
     path('devices/<int:pk>/timeline/', views.device_timeline, name='device_timeline'),
     path('devices/<int:pk>/connections/', views.device_connections, name='device_connections'),
