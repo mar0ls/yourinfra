@@ -253,27 +253,35 @@ def service_token(service):
 
 
 def subnet_token(subnet):
-    return hashlib.sha256(json.dumps([subnet.cidr, subnet.name, subnet.vlan_id, subnet.reservations]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([subnet.cidr, subnet.name, subnet.vlan_id, subnet.reservations,
+                                      subnet.scan_policy, subnet.scan_exclude, subnet.scan_gently]).encode()).hexdigest()
 
 
 class SubnetForm(forms.ModelForm):
     class Meta:
         model = Subnet
-        fields = ('cidr', 'name', 'vlan', 'reservations')
+        fields = ('cidr', 'name', 'vlan', 'reservations', 'scan_policy', 'scan_exclude', 'scan_gently')
         labels = {'cidr': 'Network (CIDR)', 'name': 'Name', 'vlan': 'VLAN'}
-        widgets = {'reservations': forms.Textarea(attrs={'rows': 4})}
+        widgets = {'reservations': forms.Textarea(attrs={'rows': 4}), 'scan_exclude': forms.Textarea(attrs={'rows': 3})}
         help_texts = {
             'cidr': 'Network address and prefix length, e.g. 192.0.2.0/24 or 2001:db8::/64.',
             'reservations': 'One address or inclusive range per line, e.g. 192.0.2.1 or 192.0.2.20 - 192.0.2.99. '
                             'Suggestions skip these addresses in this network.',
+            'scan_policy': 'What the assistant may do here when a person asks for a scan. Services are named with Nerva.',
+            'scan_exclude': 'Addresses and ranges, one per line, that receive nothing from the scan.',
+            'scan_gently': 'Fewer connections at a time, for fragile devices or strict firewalls.',
         }
 
     def __init__(self, *args, can_view_vlan, **kwargs):
         super().__init__(*args, label_suffix='', **kwargs)
+        self.fields['scan_policy'].required = False
         if can_view_vlan:
             self.fields['vlan'].empty_label = 'None'
         else:
             del self.fields['vlan']  # choosing a VLAN lists them all
+
+    def clean_scan_policy(self):
+        return self.cleaned_data['scan_policy'] or self.instance.scan_policy
 
     def clean_cidr(self):
         value = self.cleaned_data['cidr'].strip()

@@ -7,6 +7,10 @@
   <p>One row per device with the columns of the CSV import, so the file can be edited and imported again. A spreadsheet opens it as UTF-8; values that a spreadsheet would run as a formula start with an apostrophe, which the import removes.</p>
   {% for warning in warnings %}<p class="alert alert-warning">{% include 'infra/_icon.html' with name='alert' %}<span>{{ warning }}</span></p>{% endfor %}
 </section>
+<section class="panel narrow" aria-labelledby="mremoteng-title">
+  <div class="panel-head"><h2 id="mremoteng-title">mRemoteNG</h2><a class="button" href="?format=mremoteng" download>{% include 'infra/_icon.html' with name='download' %}Download connections</a></div>
+  <p>One SSH connection for each device with an IP address, to the management address when there is one. Import it in mRemoteNG with File, Import. It holds no logins or passwords.</p>
+</section>
 {% if can_json %}
 <section class="panel narrow" aria-labelledby="json-title">
   <div class="panel-head"><h2 id="json-title">JSON</h2><a class="button" href="?format=json" download>{% include 'infra/_icon.html' with name='download' %}Download JSON</a></div>

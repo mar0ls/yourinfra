@@ -1,4 +1,4 @@
-"""Audit log of inventory writes and of authentication events."""
+"""Audit log of inventory writes, sessions, scans and exports, and of authentication events."""
 import logging
 from contextvars import ContextVar
 
@@ -41,6 +41,11 @@ def describe(instance):
 
 
 def record(action, instance, detail=''):
+    write(action, str(instance._meta.verbose_name), str(instance.pk),
+          f'{describe(instance)}: {detail}' if detail else describe(instance))
+
+
+def write(action, kind, object_id, label):
     request = _request.get()
     user = getattr(request, 'user', None)
     if user is not None and not user.is_authenticated:
@@ -49,8 +54,7 @@ def record(action, instance, detail=''):
     limit = AuditEntry._meta.get_field('label').max_length
     AuditEntry.objects.create(
         actor=user, actor_name=user.get_username() if user else '', source=source, action=action,
-        kind=str(instance._meta.verbose_name), object_id=str(instance.pk),
-        label=(f'{describe(instance)}: {detail}' if detail else describe(instance))[:limit])
+        kind=kind, object_id=object_id, label=label[:limit])
 
 
 def saved(sender, instance, created, raw, update_fields, **kwargs):

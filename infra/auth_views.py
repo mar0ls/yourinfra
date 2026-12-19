@@ -1,5 +1,6 @@
 import logging
 
+import time
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
@@ -140,8 +141,21 @@ def login_code(request):
     return render(request, 'infra/login_code.html', context, status=status)
 
 
+CONFIRMED_KEY = 'password_confirmed'
+CONFIRMED_SECONDS = 15 * 60
+
+
+def password_recent(request):
+    """Whether this session gave the current password a short while ago."""
+    given = request.session.get(CONFIRMED_KEY)
+    return bool(given) and 0 <= time.time() - given['at'] < CONFIRMED_SECONDS \
+        and constant_time_compare(given['hash'], request.user.get_session_auth_hash())
+
+
 def _confirmed_password(request):
-    """Returns an error message, or None when the current password is right."""
+    """Returns an error message, or None when the password is right or was given a short while ago."""
+    if password_recent(request):
+        return None
     attempt = throttle.for_account('confirm', request.user)
     wait, _ = throttle.reserve(attempt)
     if wait:
@@ -149,6 +163,7 @@ def _confirmed_password(request):
     if not request.user.check_password(request.POST.get('password', '')):
         return 'The password is not correct.'
     throttle.forget(attempt)
+    request.session[CONFIRMED_KEY] = {'at': time.time(), 'hash': request.user.get_session_auth_hash()}
     return None
 
 
@@ -223,5 +238,6 @@ def two_factor_settings(request):
         context['secret_raw'] = secret
         context['qr_svg'] = qr_svg(context['otpauth'])
     context.update(active=active, pending=record is not None and not active, error=error,
+                   password_recent=password_recent(request),
                    required=settings.REQUIRE_TWO_FACTOR, action_url=reverse('two_factor'))
     return render(request, 'infra/two_factor.html', context, status=400 if error else 200)

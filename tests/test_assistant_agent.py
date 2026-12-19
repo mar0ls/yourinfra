@@ -418,6 +418,21 @@ class AgentTools(TestCase):
         with self.assertRaises(agent.ToolError):
             agent.free_ips(self.user, {'network': '198.51.100.0/24'})
 
+    def test_an_ip_is_found_only_when_the_text_has_that_address(self):
+        text = 'Add LAB-01 at 192.0.2.50'
+        card = agent.propose_device(self.user, {'asset_id': 'LAB-01', 'name': 'LAB-01', 'ip': '192.0.2.50'}, text)
+        self.assertIn('proposal', card)
+        for made_up in ('192.0.2.5', '192.0.2.6', '92.0.2.50'):
+            with self.subTest(made_up), self.assertRaisesRegex(agent.ToolError, 'Not found .*: ip'):
+                agent.propose_device(self.user, {'asset_id': 'LAB-01', 'name': 'LAB-01', 'ip': made_up}, text)
+
+    def test_addresses_are_compared_as_addresses(self):
+        self.assertTrue(agent.grounded('ip', '2001:db8::1', 'at [2001:0DB8:0:0::1]:22'))
+        self.assertTrue(agent.grounded('ip', '192.0.2.5', 'ip:192.0.2.5, port 8080'))
+        self.assertTrue(agent.grounded('ip', 'nas.example.lan', 'open https://nas.example.lan/'))
+        self.assertFalse(agent.grounded('ip', '2001:db8::1', 'at 2001:db8::10'))
+        self.assertFalse(agent.grounded('ip', 'nas.example', 'open https://nas.example.lan/'))
+
 
 JPEG = b'\xff\xd8\xff\xe0' + b'\x00' * 64
 

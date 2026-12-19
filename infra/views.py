@@ -27,13 +27,14 @@ from qrcode.image.svg import SvgPathImage
 from . import attention
 from . import agent, conversations, macvendor
 from .assistant import (ModelError, agent_config, config_problem, diagnostic_action, diagnostic_config, direct_action,
-                        model_action, validated, vision_config)
+                        model_action, scan_enabled, validated, vision_config)
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
 from .ipam import address_capacity, occupants_by_network, reservation_ranges
 from .inventory_views import rack_usage, worst_state
 from .models import Address, Change, Device, MonitorSync, NetworkLink, NetworkPort, Observation, Rack, Service, Subnet, Vlan
+from .remote import guacamole, main_address
 from .rules import STATE_PRIORITY, free_rack_starts
 
 SERVICE_LIMIT = 100
@@ -151,7 +152,11 @@ def availability(request):
 def device_detail(request, pk):
     device = get_object_or_404(Device.objects.select_related('rack'), pk=pk)
     context = {'device': device, 'changes': device.changes.select_related('actor')[:5],
-               'addresses': address_rows(device, request.user)}
+               'addresses': address_rows(device, request.user), 'gateway': bool(guacamole())}
+    target = main_address(row['address'] for row in context['addresses'])
+    if target:
+        host = f'[{target.ip}]' if ':' in target.ip else target.ip
+        context.update(target=target, target_host=host)
     if request.user.has_perm('infra.view_service'):
         context.update(services_context([device]))
         history = []
@@ -404,6 +409,8 @@ def assistant(request):
                'in_panel': in_panel, 'agent_available': bool(agent_model), 'question_limit': limit,
                'photo_available': bool(agent_model and vision_config()),
                'mac_lookup_available': bool(agent_model) and macvendor.enabled(),
+               'scan_available': bool(agent_model) and scan_enabled()
+                                 and request.user.has_perms(agent.TOOLS[agent.SCAN_TOOL][0]),
                'model_problem': config_problem()}
     status = 200
     if request.method == 'POST' and not conversations.manage(request):
@@ -430,7 +437,8 @@ def assistant(request):
                 asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
                 online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
                 result = agent.run(agent_model, request.user, asked, conversation.turns if conversation else [],
-                                   online=online, photo_text=text, written=question)
+                                   online=online, photo_text=text, written=question,
+                                   scan=context['scan_available'] and request.POST.get('network_scan') == '1')
                 result['photo_text'] = text
                 agent.keep_cards(request.session, result['proposals'])
                 context.update(agent_result=result, question='')
@@ -454,8 +462,11 @@ def assistant(request):
             except ValidationError as exc:
                 context['error'] = '; '.join(exc.messages)
                 status = 400
-            except (OSError, ValueError, TypeError):
-                context['error'] = 'Diagnostics failed. Try again or open the availability panel.'
+            except (OSError, ValueError, TypeError) as exc:
+                slow = isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
+                context['error'] = ('The model did not answer in time. Use a faster model, or raise the time limit in '
+                                    'Assistant settings.' if slow else
+                                    'Diagnostics failed. Try again or open the availability panel.')
                 status = 400
         else:
             try:
@@ -515,7 +526,8 @@ def diagnostic_context(config, question, *, device=None):
         query = diagnostic_action(config, question, 'lookup')
         devices = list(inventory(query)[:2]) if query else []
         if len(devices) != 1:
-            raise ValidationError('Provide the exact identifier of a single device, for example its asset ID.')
+            raise ValidationError('Provide the exact identifier of a single device, for example its asset ID. '
+                                  'To look for new devices, untick Local diagnostics and tick Scan the network.')
         device = devices[0]
     hours = diagnostic_action(config, question, 'history')
     until = timezone.now()

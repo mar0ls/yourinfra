@@ -68,6 +68,7 @@
         <div class="composer-bar">
           {% if photo_available %}<label class="composer-tool">{% include 'infra/_icon.html' with name='upload' %}Photo<input type="file" class="visually-hidden" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" aria-describedby="photo-help"></label>{% endif %}
           {% if mac_lookup_available %}<label class="composer-tool"><input type="checkbox" name="mac_lookup" value="1" aria-describedby="mac-lookup-help">Look up vendors of the MAC addresses online</label>{% endif %}
+          {% if scan_available %}<label class="composer-tool"><input type="checkbox" name="network_scan" value="1" aria-describedby="scan-help">Scan the network</label>{% endif %}
           {% if diagnostic_available %}<label class="composer-tool"><input type="checkbox" name="mode" value="diagnostic" aria-describedby="diagnostic-help"{% if diagnostic_selected %} checked{% endif %}>Local diagnostics</label>{% endif %}
           <button class="button primary composer-send">Send</button>
         </div>
@@ -77,6 +78,7 @@
         {% if agent_available %}<p>Your text and the records the assistant looks up are sent to the configured model.</p>{% endif %}
         {% if photo_available %}<p id="photo-help">The browser makes large photos smaller before sending. The model's reading is shown with the answer.</p>{% endif %}
         {% if mac_lookup_available %}<p id="mac-lookup-help">MAC lookup, this question only: the first half of each MAC address from your text is sent to api.macvendors.com; random (locally administered) addresses are not.</p>{% endif %}
+        {% if scan_available %}<p id="scan-help">Scan, this question only: the application connects to a few common ports of every address in the recorded private network you name (/24 or smaller). Scan only networks you are allowed to.</p>{% endif %}
         {% if diagnostic_available %}<p id="diagnostic-help">Diagnostics checks the state and history of one device. Give its identifier and a time window. Read-only.</p>{% endif %}
       </details>
     </div>

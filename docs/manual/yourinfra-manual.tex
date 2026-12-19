@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.2.2}
+\newcommand{\appversion}{0.2.3}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{16 December 2026}
@@ -81,8 +81,8 @@ ports and cables, VLANs and IP networks. You search it, edit it in the browser, 
 through an API and export or back it up from the command line. Racks print QR labels, and the overview can send
 an attention digest to ntfy or e-mail.
 
-It does not scan or probe your network. Discovery works from files and services you point it at (DHCP leases,
-LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. A free or available address is one
+It scans a recorded network only when a person asks the assistant to, and each network can forbid it. Other
+discovery works from files and services you point it at (DHCP leases, LLDP output, Proxmox VE), and service states come from an external monitor if you connect one. A free or available address is one
 that is neither recorded nor reserved \emph{in this inventory}.
 
 \section{Installation}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.2
+  mar0ls/yourinfra:0.2.3
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.2.2
+    image: mar0ls/yourinfra:0.2.3
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -138,11 +138,35 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
+      YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
+      YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
+      YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}
+      YOURINFRA_GUACAMOLE_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
     # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
+
+  # Apache Guacamole for SSH, RDP and VNC in the browser: docker compose --profile remote up -d
+  guacd:
+    image: guacamole/guacd:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+  guacamole:
+    image: guacamole/guacamole:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+    depends_on: [guacd]
+    ports:
+      - "${YOURINFRA_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      GUACD_HOSTNAME: guacd
+      JSON_ENABLED: "true"
+      JSON_SECRET_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
 
 volumes:
   yourinfra-data:
@@ -209,6 +233,14 @@ inventory.example.lan {
 }
 \end{lstlisting}
 
+Every browser and phone must trust the certificate: \texttt{tls internal} needs Caddy's root certificate installed
+on each of them, while a name under a domain you own can get a public certificate through a DNS challenge. Once
+HSTS has been seen, a browser no longer offers to continue past a certificate warning. Avoid names ending in
+\texttt{.local}, which many phones look up with multicast DNS only; \texttt{.home.arpa} or \texttt{.internal}
+in your local DNS work. The README has the same for nginx, which by default gives up on an answer after 60
+seconds: set \texttt{proxy\_read\_timeout} above the assistant's time limit. Set \texttt{YOURINFRA\_PUBLIC\_URL}
+to the address so that QR labels point to it.
+
 If the proxy runs on another host, publish the port with \texttt{YOURINFRA\_BIND} (an address of this machine)
 and allow only the proxy to connect to it. Publishing plain HTTP with \texttt{YOURINFRA\_BIND=0.0.0.0} is
 acceptable only on a network where you trust every device. A page opened over plain HTTP from another computer
@@ -271,6 +303,10 @@ yourinfra} instead. \texttt{decrypt\_backup} above gives the plain file for insp
 To upgrade, make a backup first. With Compose, fetch the new release and run
 \texttt{docker compose up -d --build}. With the published image, remove the container (not the volume) and run it
 again with the new version. The database is migrated on start.
+
+From 0.2.2 and earlier to 0.2.3: the network scan is new. Where \ui{Assistant settings} were saved in the application it
+starts switched off there; otherwise it is on unless \texttt{YOURINFRA\_SCAN=0}. Sessions in the browser need the
+permission to open remote sessions, which only administrators have at first.
 
 With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use \texttt{pg\_dump} and encrypt
 the dump on its way out. \texttt{set -o pipefail} makes a failed dump noticed.
@@ -692,9 +728,12 @@ Nothing changes until you click \ui{Approve move}, within ten minutes.
 
 An administrator chooses the model under \ui{Assistant settings}, or with the environment variables
 \texttt{YOURINFRA\_AI} and \texttt{YOURINFRA\_MODEL}. Settings saved in the application override the environment
-until \ui{Use environment settings} removes them. Saving and testing ask for the current password. The API token is
-stored encrypted and dropped when the server address changes. An address on the internet is refused unless the
-environment has \texttt{YOURINFRA\_ALLOW\_CLOUD=1}.
+until \ui{Use environment settings} removes them. \ui{Load models} turns the two model fields into lists of what the
+server offers. OpenAI, DeepSeek and other services on the internet need \ui{Allow an external service} ticked and an
+API key; the environment can forbid them with \texttt{YOURINFRA\_ALLOW\_CLOUD=0}. The current password is asked for
+and then not again for 15 minutes. The key is stored encrypted and dropped when the provider or server address changes.
+\ui{Seconds for one answer} gives a slow model more time than the default 90 seconds
+(\texttt{YOURINFRA\_AGENT\_TIME\_LIMIT}); a proxy in front of the application must wait as long.
 
 \shot[0.8\linewidth]{assistant-settings}{Choosing and testing the model.}
 
@@ -707,7 +746,9 @@ The providers:
 \texttt{ollama} & Ollama, by default at \texttt{http://127.0.0.1:11434}. \\
 \texttt{vllm} & vLLM or another server with the OpenAI chat completions API, by default at
 \texttt{http://127.0.0.1:8000}. A token goes into \texttt{YOURINFRA\_VLLM\_TOKEN}. \\
-\texttt{openai} & api.openai.com only. Needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and \texttt{OPENAI\_API\_KEY}. \\
+\texttt{openai} & api.openai.com only. Set from the environment it needs \texttt{YOURINFRA\_ALLOW\_CLOUD=1} and
+\texttt{OPENAI\_API\_KEY}. \\
+\texttt{deepseek} & api.deepseek.com only, likewise with \texttt{DEEPSEEK\_API\_KEY}. \\
 \bottomrule
 \end{tabularx}
 
@@ -857,6 +898,37 @@ changed.
 Everything can be done without \ui{Django admin}. It remains for staff accounts, for example to remove another
 account's API token.
 
+\paragraph{Network scan.} It is on unless \ui{Assistant settings} turn it off, or \texttt{YOURINFRA\_SCAN=0}, which wins over them. An
+account that may add devices ticks \ui{Scan the network} below a question such as \emph{find new devices in
+192.0.2.0/24}. The network must be recorded, private and /24 or smaller. A few common TCP ports of every address are
+tried, and the hosts that answer and are not recorded come back as one card. From a container on a bridge network
+there are no MAC addresses and a silent host is missed. Scan only networks you are allowed to.
+
+Each network sets under \ui{Networks} what a scan may do there: \ui{Hosts, open ports and services} (the default),
+\ui{Hosts and open ports} or \ui{Do not scan}, with addresses to leave out and a slow mode for fragile devices.
+Services are named with Nerva and with a web, RTSP or TLS request of the application's own, and written into the notes
+of the devices on the card; a name ending in \texttt{?} is only a guess from the port number. Port 9100 is left
+alone, so that printers do not print.
+
+\shot[0.72\linewidth]{network-form}{A network scanned only for hosts and open ports, slowly, with a range left out.}
+
+A host knows only the neighbours of its own segment. Other hosts can be named under \ui{Assistant settings} as
+\texttt{user@host}; a scan then reads their ARP tables over SSH with the key in \texttt{YOURINFRA\_SSH\_KEY}. Make a key
+for this alone and limit it on each host with \texttt{restrict,command="ip neigh show"} in \texttt{authorized\_keys}.
+The tables are read after the probes, so a router between the application and a VLAN has looked up every address
+that is in use there.
+
+\subsection{Remote sessions}
+
+A device with an IP address has a \ui{Connect} panel. The SSH link and the \ui{RDP file} open in the programs of your computer, with the login you type there,
+and \ui{Export} offers a connection list for mRemoteNG. With Apache Guacamole running beside the application
+(\texttt{docker compose --profile remote up -d}, with \texttt{YOURINFRA\_GUACAMOLE\_URL} and
+\texttt{YOURINFRA\_GUACAMOLE\_KEY} set), SSH, RDP and VNC also open in the browser for accounts that have the
+permission to open remote sessions. No login of a device is stored. Opening a session is recorded in the audit log,
+as are scans and exports.
+
+\shot[0.72\linewidth]{connect}{The \ui{Connect} panel of a device, with Guacamole set up.}
+
 \subsection{Permissions}\label{sec:permissions}
 
 \begin{tabularx}{\linewidth}{@{}p{0.34\linewidth}>{\raggedright\arraybackslash}X@{}}
@@ -882,6 +954,8 @@ services \\
 Removing devices and racks & \perm{delete\_device} and the \perm{delete\_} permissions of what the device has;
 \perm{delete\_rack} \\
 Own API tokens & \perm{add\_apitoken} \\
+Sessions in the browser & \perm{view\_device}, \perm{connect\_device} \\
+Network scan & \perm{view\_device}, \perm{view\_subnet}, \perm{add\_device}, \perm{add\_address} \\
 \bottomrule
 \end{tabularx}
 
@@ -926,7 +1000,8 @@ docker compose exec app python manage.py reset_2fa alex
 
 The audit log at \ui{Audit log}, also available in \ui{Django admin}, records who created, changed or removed a
 device, address, rack, port, cable, network, VLAN, service, account or API token, and whether it happened in the
-browser, through the API or by a command. It cannot be edited. It names the record, not the old and new values;
+browser, through the API or by a command. It also records who opened a remote session, scanned a network or
+exported the inventory. It cannot be edited. It names the record, not the old and new values;
 those are on the device timeline. Filter it by account or record, source, action, record type and dates; entries
 for devices and racks that still exist link to them.
 

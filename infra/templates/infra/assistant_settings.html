@@ -11,20 +11,26 @@
   <section class="panel" aria-labelledby="server-title"><h2 id="server-title">Model server</h2>
     <div class="form-grid single">
       {% include 'infra/_field.html' with field=form.provider %}
-      {% include 'infra/_field.html' with field=form.model %}
       {% include 'infra/_field.html' with field=form.url %}
       {% include 'infra/_field.html' with field=form.new_token %}
     </div>
     {% if has_token %}<p class="muted">A token is stored. It is not shown, and is dropped if the server address changes.</p><label class="check">{{ form.remove_token }} {{ form.remove_token.label }}</label>{% endif %}
-    <p class="muted">OpenAI also needs <code>YOURINFRA_ALLOW_CLOUD=1</code> and <code>OPENAI_API_KEY</code> in the environment.</p>
+    {% if cloud_forbidden %}<p class="muted">External services are forbidden by <code>YOURINFRA_ALLOW_CLOUD=0</code>.</p>{% else %}<label class="check">{{ form.cloud }} {{ form.cloud.label }}</label>{% endif %}
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.model %}</div>
+    <p><button class="button" name="action" value="models">Load models</button></p>
   </section>
   <section class="panel" aria-labelledby="agent-title"><h2 id="agent-title">Agent</h2>
     <label class="check">{{ form.agent }} {{ form.agent.label }}</label>
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.time_limit %}</div>
     <div class="form-grid single">{% include 'infra/_field.html' with field=form.vision_model %}</div>
+    {% if scan_forbidden %}<p class="muted">The network scan is turned off by <code>YOURINFRA_SCAN=0</code>.</p>{% else %}<label class="check">{{ form.scan }} {{ form.scan.label }}</label>{% endif %}
+    <div class="form-grid single">{% include 'infra/_field.html' with field=form.arp_hosts %}</div>
+    {% for source in sources %}<p><button class="button ghost" name="forget" value="{{ source }}">Forget host key of {{ source }}</button></p>{% endfor %}
+    {% if not ssh_key %}<p class="muted">ARP sources need an SSH key: set <code>YOURINFRA_SSH_KEY</code> to its file.</p>{% endif %}
   </section>
-  <section class="panel" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm</h2>
+  {% if not password_recent %}<section class="panel" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm</h2>
     <div class="form-grid single"><div class="field"><label for="id_password">Current password</label><input type="password" name="password" id="id_password" autocomplete="current-password" required></div></div>
-  </section>
+  </section>{% endif %}
   <div class="form-actions"><button class="button primary" name="action" value="save">Save</button><button class="button" name="action" value="test">Test connection</button>{% if saved %}<button class="button ghost" name="action" value="reset">Use environment settings</button>{% endif %}</div>
 </form>
 {% endblock %}

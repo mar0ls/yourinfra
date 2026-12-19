@@ -1,7 +1,7 @@
 # Runs the published image. Put YOURINFRA_SECRET_KEY (at least 32 characters) in a .env file next to this one.
 services:
   app:
-    image: mar0ls/yourinfra:0.2.2
+    image: mar0ls/yourinfra:0.2.3
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -27,6 +27,13 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
+      YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
+      YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
+      YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}
+      YOURINFRA_GUACAMOLE_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
       # Attention digest (see README, "Alerts"):
       # YOURINFRA_NTFY_URL: https://ntfy.example/yourinfra
       # YOURINFRA_NOTIFY_EMAIL_TO: you@example.com
@@ -37,6 +44,23 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
+
+  # Apache Guacamole for SSH, RDP and VNC in the browser: docker compose --profile remote up -d
+  guacd:
+    image: guacamole/guacd:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+  guacamole:
+    image: guacamole/guacamole:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+    depends_on: [guacd]
+    ports:
+      - "${YOURINFRA_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      GUACD_HOSTNAME: guacd
+      JSON_ENABLED: "true"
+      JSON_SECRET_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
 
 volumes:
   yourinfra-data:

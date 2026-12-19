@@ -8,6 +8,9 @@ from typing import Literal, overload
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
+from django.conf import settings
+
+from .arpssh import parse_sources
 from .crypto import UnreadableSecret, unseal
 from .models import AssistantSettings
 from .transport import request_json
@@ -20,6 +23,9 @@ FIELDS = {'lookup': {'action', 'query'}, 'status': {'action'}, 'help': {'action'
 
 
 logger = logging.getLogger(__name__)
+# Services on the internet with a fixed address. Anything else that speaks the OpenAI API is `vllm`.
+CLOUD = {'openai': ('https://api.openai.com', 'OPENAI_API_KEY'),
+         'deepseek': ('https://api.deepseek.com', 'DEEPSEEK_API_KEY')}
 THINKING = re.compile(r'\A(?:\s*<think>)?.*?</think>', re.S)
 
 
@@ -71,10 +77,11 @@ def validated(action):
 
 def environment_values():
     provider = os.getenv('YOURINFRA_AI', '') or 'off'
-    token = {'vllm': 'YOURINFRA_VLLM_TOKEN', 'openai': 'OPENAI_API_KEY'}.get(provider)
+    token = 'YOURINFRA_VLLM_TOKEN' if provider == 'vllm' else CLOUD.get(provider, ('', ''))[1]
     return {'provider': provider, 'model': os.getenv('YOURINFRA_MODEL', ''), 'url': os.getenv('YOURINFRA_AI_URL', ''),
             'token': os.getenv(token, '') if token else '', 'agent': os.getenv('YOURINFRA_AGENT') == '1',
-            'vision_model': os.getenv('YOURINFRA_VISION_MODEL', '')}
+            'vision_model': os.getenv('YOURINFRA_VISION_MODEL', ''), 'cloud': False,
+            'scan': os.getenv('YOURINFRA_SCAN') != '0', 'arp_hosts': os.getenv('YOURINFRA_ARP_HOSTS', '')}
 
 
 def current_values():
@@ -83,22 +90,56 @@ def current_values():
     if saved is None:
         return environment_values()
     token = ''
-    if saved.provider == 'openai':
-        token = os.getenv('OPENAI_API_KEY', '')  # the cloud key and consent stay with the environment
-    elif saved.token:
+    if saved.token:
         try:
             token = unseal(saved.token)
         except UnreadableSecret:
             raise ValueError('The stored API token cannot be read with this secret key. Enter it again.') from None
+    elif saved.provider in CLOUD:
+        token = os.getenv(CLOUD[saved.provider][1], '')
     return {'provider': saved.provider, 'model': saved.model, 'url': saved.url, 'token': token,
-            'agent': saved.agent, 'vision_model': saved.vision_model}
+            'agent': saved.agent, 'vision_model': saved.vision_model, 'cloud': saved.cloud, 'scan': saved.scan,
+            'arp_hosts': saved.arp_hosts}
 
 
-def cloud_allowed():
-    return os.getenv('YOURINFRA_ALLOW_CLOUD') == '1'
+def cloud_forbidden():
+    return os.getenv('YOURINFRA_ALLOW_CLOUD') == '0'
 
 
-def model_config(values=None):
+def cloud_allowed(values=None):
+    """Whether records may leave the network: the environment decides, or else the saved consent."""
+    if cloud_forbidden():
+        return False
+    return os.getenv('YOURINFRA_ALLOW_CLOUD') == '1' or bool(values and values.get('cloud'))
+
+
+def scan_forbidden():
+    return os.getenv('YOURINFRA_SCAN') == '0'
+
+
+def scan_enabled():
+    if scan_forbidden():
+        return False
+    try:
+        return bool(current_values()['scan'])
+    except ValueError:
+        return False
+
+
+def time_limit():
+    """Seconds one question may take: the saved setting, or else YOURINFRA_AGENT_TIME_LIMIT."""
+    saved = AssistantSettings.objects.filter(pk=1).values_list('time_limit', flat=True).first()
+    return max(saved or settings.AGENT_TIME_LIMIT, 30)
+
+
+def arp_sources():
+    try:
+        return parse_sources(current_values()['arp_hosts'])
+    except ValueError:
+        return []
+
+
+def model_config(values=None, *, need_model=True):
     """(provider, model, endpoint, token), None when off. Raises ValueError with the reason."""
     values = values or current_values()
     provider, model = values['provider'], values['model']
@@ -107,21 +148,25 @@ def model_config(values=None):
     options = {
         'ollama': ('http://127.0.0.1:11434', '/api/chat'),
         'vllm': ('http://127.0.0.1:8000', '/v1/chat/completions'),
-        'openai': ('https://api.openai.com', '/v1/chat/completions'),
+        **{name: (address, '/v1/chat/completions') for name, (address, _) in CLOUD.items()},
     }
     if provider not in options:
-        raise ValueError('YOURINFRA_AI must be off, ollama, vllm or openai.')
-    if not model:
+        raise ValueError(f'YOURINFRA_AI must be off, {", ".join(options)}.')
+    if need_model and not model:
         raise ValueError('The model name is not set (YOURINFRA_MODEL).')
     default, path = options[provider]
     token, configured = values['token'], values['url']
-    if provider == 'openai':
+    if provider in CLOUD:
+        host = urlsplit(default).hostname
         # Refused rather than ignored: records meant for a local server must not go to the cloud.
         if configured:
-            raise ValueError('YOURINFRA_AI=openai always means api.openai.com. For vLLM or another '
+            raise ValueError(f'YOURINFRA_AI={provider} always means {host}. For vLLM or another '
                              'OpenAI-compatible server set YOURINFRA_AI=vllm.')
-        if not cloud_allowed() or not token:
-            raise ValueError('OpenAI needs YOURINFRA_ALLOW_CLOUD=1 and OPENAI_API_KEY.')
+        if not cloud_allowed(values):
+            raise ValueError(f'{host} is outside your network. Allow an external service in Assistant settings, '
+                             'or set YOURINFRA_ALLOW_CLOUD=1.')
+        if not token:
+            raise ValueError(f'{host} needs an API key: enter it in Assistant settings or set {CLOUD[provider][1]}.')
     base = (configured or default).rstrip('/')
     if provider == 'vllm':
         base = base.removesuffix('/v1')  # OpenAI clients write the base URL with it
@@ -145,8 +190,25 @@ def config_problem():
     return ''
 
 
+def list_models(values, *, timeout=8):
+    """The model names the server offers. Nothing but the API key is sent."""
+    provider, _, url, token = model_config(values, need_model=False)
+    url = url.replace('/api/chat', '/api/tags') if provider == 'ollama' else url.replace('/chat/completions', '/models')
+    try:
+        result = request_json(url, token=token, timeout=timeout)
+    except HTTPError as exc:
+        hint = ' Check the API key.' if exc.code in (401, 403) else ''
+        raise ModelError(f'The server answered HTTP {exc.code} to the model list.{hint}') from None
+    try:
+        names = [item['name' if provider == 'ollama' else 'id']
+                 for item in result['models' if provider == 'ollama' else 'data']]
+    except (KeyError, TypeError):
+        raise ReplyError('The server did not answer with a list of models.') from None
+    return sorted({name for name in names if isinstance(name, str) and 0 < len(name) <= 200})
+
+
 def model_content(config, system, question):
-    return model_reply(config, system, [{'role': 'user', 'content': question}])
+    return model_reply(config, system, [{'role': 'user', 'content': question}], timeout=time_limit())
 
 
 def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context=None, images=()):
@@ -168,7 +230,8 @@ def model_reply(config, system, messages, *, max_tokens=256, timeout=20, context
             options['num_ctx'] = context
         payload.update(format='json', think=False, options=options)
     else:
-        payload.update(response_format={'type': 'json_object'}, max_completion_tokens=max_tokens)
+        limit = 'max_tokens' if provider == 'deepseek' else 'max_completion_tokens'
+        payload.update({'response_format': {'type': 'json_object'}, limit: max_tokens})
     if provider == 'vllm':
         # Thinking would use up max_tokens before the JSON starts.
         payload['chat_template_kwargs'] = {'enable_thinking': False}

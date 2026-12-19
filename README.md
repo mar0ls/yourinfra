@@ -40,7 +40,7 @@
   </tr>
 </table>
 
-Django, SQLite or PostgreSQL, one container. The interface, the documentation and the code are in English. The screenshots show made-up data.
+Django with SQLite or PostgreSQL. The application is one container; SSH, RDP and VNC in the browser are optional and need two more, [Apache Guacamole](#remote-sessions). The interface, the documentation and the code are in English. The screenshots show made-up data.
 
 ## Documentation
 
@@ -59,10 +59,11 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 | **Inventory** | Devices with IP and MAC addresses, warranty, management URL, notes and a change timeline. Search (Ctrl K or Cmd K) by name, asset ID, serial, Service Tag, vendor, model, location, address, rack or network. |
 | **Racks** | Front and rear elevation, free units that open the device form, a search for room of a given height, printable QR labels. |
 | **Network** | Ports and cables, VLANs, IP networks with reserved ranges, address counts and the first available address. |
-| **Data in and out** | CSV import with a preview, CSV and JSON export, a JSON API with per-user tokens. Discovery from DHCP leases, LLDP and Proxmox VE. |
+| **Data in and out** | CSV import with a preview, CSV and JSON export, a JSON API with per-user tokens. Discovery from DHCP leases, LLDP, Proxmox VE and, through the assistant, a network scan. |
 | **Operations** | Overview of expired warranties, duplicate addresses, missing locations and uncabled ports, with an ntfy or e-mail digest. Service state from an external monitor. |
 | **Access** | Accounts, permissions and an audit log in the application, two-factor sign-in, rate limits, encrypted backups. |
-| **Assistant** | Optional. With a local model it turns pasted output or a photo of a label into a card that you check and save. |
+| **Remote sessions** | SSH and RDP links for local programs, a connection list for mRemoteNG, and optional sessions in the browser. |
+| **Assistant** | Optional. With a local model, or a cloud one that you allow, it turns pasted output or a photo of a label into a card that you check and save. |
 
 ## Quick start
 
@@ -70,7 +71,7 @@ Django, SQLite or PostgreSQL, one container. The interface, the documentation an
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.2
+  mar0ls/yourinfra:0.2.3
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -84,7 +85,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.2
+  mar0ls/yourinfra:0.2.3
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -93,7 +94,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.2.2
+    image: mar0ls/yourinfra:0.2.3
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -119,11 +120,35 @@ services:
       YOURINFRA_MAC_LOOKUP: ${YOURINFRA_MAC_LOOKUP:-}
       YOURINFRA_ALLOW_CLOUD: ${YOURINFRA_ALLOW_CLOUD:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
+      YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
+      YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
+      YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}
+      YOURINFRA_GUACAMOLE_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
     # A model server on the Docker host is reached as host.docker.internal (Linux needs this line).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - yourinfra-data:/data
+
+  # Apache Guacamole for SSH, RDP and VNC in the browser: docker compose --profile remote up -d
+  guacd:
+    image: guacamole/guacd:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+  guacamole:
+    image: guacamole/guacamole:1.6.0
+    profiles: [remote]
+    restart: unless-stopped
+    depends_on: [guacd]
+    ports:
+      - "${YOURINFRA_BIND:-127.0.0.1}:8080:8080"
+    environment:
+      GUACD_HOSTNAME: guacd
+      JSON_ENABLED: "true"
+      JSON_SECRET_KEY: ${YOURINFRA_GUACAMOLE_KEY:-}
 
 volumes:
   yourinfra-data:
@@ -156,11 +181,52 @@ The application speaks plain HTTP, so passwords and tokens are readable on the n
 
 - `YOURINFRA_HOSTS` to every name or address you use. Keep `127.0.0.1` in the list, because the container health check uses it.
 - `YOURINFRA_HTTPS=1`: cookies then require HTTPS, HSTS is sent and `X-Forwarded-Proto` is trusted, so the application must be reachable only through the proxy. `YOURINFRA_HSTS_SUBDOMAINS=1` and `YOURINFRA_HSTS_PRELOAD=1` extend HSTS to the whole domain.
-- `YOURINFRA_TRUSTED_PROXIES` to the proxy's address as the application sees it (not a range that also contains clients), so that sign-in limits and logs use the client's address from `X-Forwarded-For`.
+- `YOURINFRA_TRUSTED_PROXIES` to the proxy's address as the application sees it (not a range that also contains clients), so that sign-in limits and logs use the client's address from `X-Forwarded-For`. A proxy on the Docker host reaches a published port from the gateway of the Compose network, e.g. `172.18.0.1`; the request log shows it.
+- `YOURINFRA_PUBLIC_URL` to the address users open, so that QR codes on labels point to it.
+
+With nginx on the same host:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name inventory.example.com;
+    # ssl_certificate and ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # An agent answer may take as long as the time limit in Assistant settings (90 s by default).
+        proxy_read_timeout 600s;
+    }
+
+    # Only with the remote profile; then YOURINFRA_GUACAMOLE_URL=https://inventory.example.com/guacamole
+    location /guacamole/ {
+        proxy_pass http://127.0.0.1:8080/guacamole/;
+        proxy_buffering off;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $http_connection;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Every browser and phone must trust the proxy's certificate: a name under a domain you own can get a public one through a DNS challenge, otherwise install your own CA on each device. With `YOURINFRA_HTTPS=1` HSTS is sent, and a browser then no longer offers to continue past a certificate warning. Avoid names ending in `.local`, which many phones look up with multicast DNS only; `.home.arpa` or `.internal` in your local DNS work.
 
 A page opened over plain HTTP from another computer shows a warning. To publish plain HTTP on a network you trust, set `YOURINFRA_BIND=0.0.0.0` for Compose, or use `-p 8000:8000`, and set `YOURINFRA_HOSTS`.
 
 For PostgreSQL set `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`; `docker-compose.yml` has a commented `db` service.
+
+### Upgrading
+
+Make a backup (see "Backups"), change the image tag and recreate the container: it migrates the database on start. From 0.2.2 and earlier to 0.2.3:
+
+- The network scan is new. Where Assistant settings were saved in the application it starts switched off there; otherwise it is on unless `YOURINFRA_SCAN=0`. Each network can limit or forbid it under Networks.
+- Remote sessions in the browser need the permission "Can open a remote session to a device", which only administrators have at first, and the Guacamole services of the `remote` profile.
+- Behind a reverse proxy, let a request take as long as the assistant's time limit (see the nginx example above).
 
 ## Without Docker
 
@@ -202,7 +268,7 @@ Everything is edited in the application: devices, addresses, racks, ports, cable
 
 The device timeline records changes to a device, its addresses, ports and services made in the application, assistant moves, API writes, fields that a CSV import fills in on existing devices, DHCP address changes and new MACs from Proxmox. It also shows when monitored services went up or down.
 
-The audit log at `/audit/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service, account or API token, from the application, the API, `/admin/` or a command. It names the record, not the old and new values, and can be filtered by account or record, source, action, type and date. Entries for devices and racks that still exist link to them; a device page links to its entries.
+The audit log at `/audit/` records who created, changed or removed a device, address, rack, port, cable, network, VLAN, service, account or API token, from the application, the API, `/admin/` or a command, and who opened a remote session, scanned a network or exported the inventory. It names the record, not the old and new values, and can be filtered by account or record, source, action, type and date. Entries for devices and racks that still exist link to them; a device page links to its entries.
 
 ## Export and backup
 
@@ -264,6 +330,8 @@ Operators need Django permissions, not `staff` status.
 | Export | `view_device` for CSV; JSON also `view_rack`, `view_subnet`, `view_vlan`, `view_networkport`, `view_networklink`, `view_service` |
 | Removing devices and racks | `delete_device` (and the `delete_` permissions of the ports, cables and services it has); `delete_rack` |
 | Own API tokens | `add_apitoken` to create; revoking one's own needs nothing |
+| Sessions in the browser | `view_device`, `connect_device` |
+| Network scan | `view_device`, `view_subnet`, `add_device`, `add_address` |
 
 ## CSV import
 
@@ -330,7 +398,7 @@ Guests are matched by MAC address, then by the asset ID `PVE-<vmid>`, then by na
 
 ## Monitoring
 
-YourInfra does not probe anything. It reads state from an external monitor that implements `GET <base>/api/status`:
+Service state is not probed by YourInfra (the only active connections to your hosts are a network scan you ask the assistant for). It reads state from an external monitor that implements `GET <base>/api/status`:
 
 ```json
 [
@@ -405,13 +473,14 @@ Without a model it understands `search <text>`, `status` and `move SRV-01 #1 U7`
 
 ### Connecting a model
 
-Set it with the environment variables below, or as an administrator under **Assistant settings**, which also tests the connection. Saved settings override the environment until removed with "Use environment settings". There the current password is asked for, the API token is stored encrypted and dropped when the server address changes, and an address on the internet is refused unless `YOURINFRA_ALLOW_CLOUD=1`. That opt-in, the OpenAI key and the MAC vendor lookup are set in the environment only.
+Set it with the environment variables below, or as an administrator under **Assistant settings**, which also tests the connection. Saved settings override the environment until removed with "Use environment settings". **Load models** fills both model fields with drop-down lists from the server. OpenAI, DeepSeek and other services on the internet need "Allow an external service" ticked and an API key; no restart or change to Docker is needed. `YOURINFRA_ALLOW_CLOUD=0` in the environment forbids external services. The current password is asked for and then not again for 15 minutes, the key is stored encrypted and dropped when the provider or server address changes. The MAC vendor lookup is set in the environment only.
 
 | `YOURINFRA_AI` | Server | `YOURINFRA_AI_URL` default | Token |
 | --- | --- | --- | --- |
 | `ollama` | Ollama, native API | `http://127.0.0.1:11434` | none |
 | `vllm` | vLLM or another server with the OpenAI chat completions API | `http://127.0.0.1:8000` | `YOURINFRA_VLLM_TOKEN` |
 | `openai` | api.openai.com only | fixed | `OPENAI_API_KEY`, and `YOURINFRA_ALLOW_CLOUD=1` |
+| `deepseek` | api.deepseek.com only | fixed | `DEEPSEEK_API_KEY`, and `YOURINFRA_ALLOW_CLOUD=1` |
 
 For your own server that speaks the OpenAI API, use `vllm`, not `openai`. `YOURINFRA_MODEL` is the name the server lists at `/v1/models`. For vLLM in `.env`:
 
@@ -458,16 +527,48 @@ The model can search devices, read one device (without its notes), list racks an
 - Several devices at once, such as `arp -a` output or rows copied from a spreadsheet, come back as cards or as one card for the whole list. Devices whose MAC or IP is already recorded are left out and named on the card.
 - A card belongs to your account and expires after 15 minutes. Saving is refused if the device changed in the meantime. Saved changes appear on the device timeline and in the audit log.
 - Serial numbers, Service Tags, IP and MAC addresses, the address in a management URL, and the asset ID of a new device are accepted only if they appear in your text or in a tool result, as a whole word. A new asset ID may also continue a series that `next_asset_id` returned. A height other than 1U must be in your text, and a device is placed in a rack only if your text names that rack. IP and MAC addresses from your text that no card uses are listed under the answer, and so are proposals the application refused.
+- Devices of a pasted list that come without asset IDs are numbered `DEV-…`; "Edit before saving" changes a single one.
 - The model is offered only the tools your permissions allow.
-- One question takes at most 10 steps and 90 seconds. A reverse proxy needs a read timeout above that.
+- One question takes at most 10 steps and 90 seconds. Raise the time under Assistant settings (or `YOURINFRA_AGENT_TIME_LIMIT`) for a slow or reasoning model. A reverse proxy needs a read timeout above that.
 
-Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; OpenAI needs `YOURINFRA_ALLOW_CLOUD=1`. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
+Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; an external service has to be allowed first. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
+
+**Network scan.** Unless it is switched off in Assistant settings, or with `YOURINFRA_SCAN=0`, which also overrides saved settings, the composer offers "Scan the network" to accounts that may add devices. Tick it and ask, for example, "find new devices in 192.0.2.0/24". The network must be recorded under Networks, private and /24 or smaller. The application connects to TCP ports 22, 53, 80, 443, 445, 3389, 8006 and 9100 of each address; hosts that answer and are not recorded come back as one card with asset IDs `NET-…`, named from reverse DNS or by their IP. Nothing is saved until you press Save. From a container on a bridge network there are no MAC addresses, and a host that drops all of these connections is missed; when the application runs on the LAN itself (host networking on Linux, or without Docker, also on macOS) the ARP table supplies both. Scan only networks you are allowed to.
+
+Every recorded network is scanned unless its settings under Networks say otherwise: **Hosts, open ports and services** (the default), **Hosts and open ports**, or **Do not scan**, with addresses to leave out and a slow mode. Services are named with [Nerva](https://github.com/praetorian-inc/nerva) (Apache-2.0), which the image builds from its source, without root, from the SSH banner, web server header, page title or protocol, and for ports it leaves unnamed from a web or RTSP request of its own and the TLS certificate (a name ending in `?` is a guess from the port number); they are saved in the notes of the devices on the card. Nerva has half the answer time limit; an unidentified port is listed by its number. Port 9100 is not probed, so that printers do not print. Without Docker, put `nerva` on the `PATH`. MAC addresses do not cross a router, so each VLAN needs an ARP source of its own.
+
+**ARP tables of other hosts.** A host knows only the neighbours of its own segment. To add MAC addresses, silent hosts and other VLANs, name sources under Assistant settings (or `YOURINFRA_ARP_HOSTS`), one `user@host[:port]` each; a scan reads `ip neigh` or `arp` there over SSH (Linux, macOS, BSD or Windows). It reads them after its probes, so a router between the application and a VLAN has looked up every address in use there. Use a key made for this and limit it on each source, in `authorized_keys`:
+
+```text
+restrict,command="ip neigh show" ssh-ed25519 AAAA... yourinfra
+```
+
+On macOS and BSD the command is `arp -an`, on Windows `arp -a`. Mount the private key into the container, readable by user 1000 only, and point `YOURINFRA_SSH_KEY` at it (`volumes: ["./arp_key:/keys/arp:ro"]`). A source is trusted when first met; its key is kept in `known_hosts` beside the database and a different key is refused. After a reinstall or a replaced machine, **Forget host key** in Assistant settings accepts the new one. For a host whose address changes, write its asset ID instead (`inventory@LAB-01`): the address is taken from the inventory and the key stays with the device.
+
+A scan also reports what moved: a recorded MAC answering at another IP, and another MAC at a recorded IP. It does not change stored addresses. Routers without a Unix shell, such as RouterOS, are not supported.
 
 **Photos.** With `YOURINFRA_VISION_MODEL` set to a model that reads images (`qwen3.5:4b` does), the composer takes a photo of a rating plate, a label or a screen; on a phone it opens the camera. The browser shrinks the photo to at most 1600 pixels, the model transcribes its text, and the transcription goes to the agent like pasted text. It is shown with the answer, so that you can compare it with the card. JPEG, PNG and WebP up to 900 KiB are accepted.
 
 **MAC vendors.** With `YOURINFRA_MAC_LOOKUP=1` the composer offers "Look up vendors of the MAC addresses online". When you tick it, for that question only, the application sends the first half of each MAC address in your text (at most ten) to `api.macvendors.com` before the model starts, and gives the vendors to the model. Locally administered addresses, such as the random ones phones use, are not sent. Answers are cached for 30 days. The model itself never reaches the internet.
 
 With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables read-only diagnostics of one device, for example "What happened on SRV-01 over the last hour?".
+
+## Remote sessions
+
+A device with an IP address has a **Connect** panel on its page. The `ssh://` link and the `.rdp` file open in the programs of your computer, with the login you type there; the browser remembers it, the server does not. The export page also offers a connection list for mRemoteNG.
+
+For SSH, RDP and VNC inside the browser, run [Apache Guacamole](https://guacamole.apache.org/) next to YourInfra. In `.env`:
+
+```sh
+YOURINFRA_GUACAMOLE_KEY=    # openssl rand -hex 16
+YOURINFRA_GUACAMOLE_URL=http://127.0.0.1:8080/guacamole    # as the browser reaches it
+```
+
+```sh
+docker compose --profile remote up -d
+```
+
+Accounts need the permission "Can open a remote session to a device" (administrators have it). YourInfra sends Guacamole one encrypted connection that is valid for a minute; Guacamole asks for the device login. An RDP certificate is trusted when first met, so that the self-signed one of Windows works; Guacamole does not verify SSH host keys. Anyone who knows the key can open a session to any address Guacamole reaches, so keep it like a password, and put HTTPS in front of both before opening them beyond this computer.
 
 ## Configuration
 
@@ -495,9 +596,11 @@ With a local Ollama (`127.0.0.1` or `::1`), `YOURINFRA_AGENT=1` also enables rea
 | `YOURINFRA_NOTIFY_EMAIL_TO`, `YOURINFRA_NOTIFY_FROM` | `notify_attention` by e-mail (comma separated recipients) |
 | `YOURINFRA_SMTP_HOST`, `YOURINFRA_SMTP_PORT`, `YOURINFRA_SMTP_USER`, `YOURINFRA_SMTP_PASSWORD`, `YOURINFRA_SMTP_TLS`, `YOURINFRA_SMTP_SSL` | SMTP for the digest; set TLS or SSL, not both |
 | `YOURINFRA_PUBLIC_URL` | Base address used in digest links and in the QR codes of labels and field cards |
-| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT` | Assistant, see "Connecting a model" |
+| `YOURINFRA_AI`, `YOURINFRA_MODEL`, `YOURINFRA_AI_URL`, `YOURINFRA_VLLM_TOKEN`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `YOURINFRA_ALLOW_CLOUD`, `YOURINFRA_AGENT`, `YOURINFRA_SCAN` | Assistant, see "Connecting a model" |
 | `YOURINFRA_VISION_MODEL` | Model that reads photos for the agent, on the same provider |
 | `YOURINFRA_MAC_LOOKUP` | `1` offers an online lookup of MAC vendors, per question |
+| `YOURINFRA_ARP_HOSTS`, `YOURINFRA_SSH_KEY`, `YOURINFRA_SSH_KNOWN_HOSTS` | Hosts whose ARP tables a scan reads, see "Network scan" |
+| `YOURINFRA_GUACAMOLE_URL`, `YOURINFRA_GUACAMOLE_KEY` | Sessions in the browser, see "Remote sessions" |
 
 ## Accounts and sign-in
 

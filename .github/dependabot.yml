@@ -4,7 +4,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    open-pull-requests-limit: 2
     ignore:
+      # Major versions are updated by hand after reading the changelog.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       # Stay on the 5.2 LTS series; patch releases still come in. update-types did not
       # stop a grouped update from moving the range to 6.1, a version bound does.
       - dependency-name: django
@@ -16,6 +20,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 2
     ignore:
       # Keep Python 3.11; digest updates of the same tag still come in.
       - dependency-name: python
@@ -24,3 +29,4 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 2

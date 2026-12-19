@@ -32,6 +32,25 @@
       </table>
       {% else %}<div class="empty"><p>No addresses.</p>{% if perms.infra.change_device and perms.infra.add_address %}<a class="button" href="{% url 'device_edit' device.pk %}">Add an address</a>{% endif %}</div>{% endif %}
     </section>
+    {% if target %}
+    <section class="panel" aria-labelledby="connect-title">
+      <div class="panel-head"><h2 id="connect-title">Connect</h2><code>{{ target.ip }}</code></div>
+      <p class="field"><label for="session-login">Login for your programs (optional)</label>
+        <input id="session-login" data-login="{{ device.pk }}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></p>
+      <p class="actions">
+        <a class="button" href="ssh://{{ target_host }}" data-ssh="{{ target_host }}">SSH in your program</a>
+        <a class="button" href="{% url 'device_rdp_file' device.pk target.pk %}" data-rdp>RDP file</a>
+      </p>
+      {% if gateway and perms.infra.connect_device %}
+      <p class="actions">
+        <a class="button primary" href="{% url 'device_connect' device.pk target.pk 'ssh' %}" target="_blank" rel="noopener">SSH in the browser</a>
+        <a class="button" href="{% url 'device_connect' device.pk target.pk 'rdp' %}" target="_blank" rel="noopener">RDP in the browser</a>
+        <a class="button" href="{% url 'device_connect' device.pk target.pk 'vnc' %}" target="_blank" rel="noopener">VNC in the browser</a>
+      </p>
+      {% endif %}
+      <p class="muted">The server stores no device login; this browser remembers the name typed above.</p>
+    </section>
+    {% endif %}
 
     {% if perms.infra.view_service %}
     <section class="panel" aria-labelledby="services-title">

@@ -35,7 +35,7 @@
     <div class="form-grid">
       <div class="field"><label for="token-name">Name</label><input type="text" id="token-name" name="name" maxlength="80" value="{{ name }}" required autocapitalize="off" spellcheck="false"><div class="muted">What uses it, e.g. dhcp-sync on nas-1.</div></div>
       <div class="field"><label for="token-lifetime">Valid for</label><select id="token-lifetime" name="lifetime">{% for value, days in lifetimes.items %}<option value="{{ value }}"{% if value == lifetime|default:'365' %} selected{% endif %}>{% if days %}{{ days }} days{% else %}No expiry{% endif %}</option>{% endfor %}</select></div>
-      <div class="field"><label for="token-password">Current password</label><input type="password" id="token-password" name="password" autocomplete="current-password" required></div>
+      {% if not password_recent %}<div class="field"><label for="token-password">Current password</label><input type="password" id="token-password" name="password" autocomplete="current-password" required></div>{% endif %}
     </div>
     <p class="muted">A token does not ask for a second factor. Keep it like a password. A new password for your account revokes all your tokens.</p>
     <div class="form-actions"><button class="button primary">Create token</button></div>
