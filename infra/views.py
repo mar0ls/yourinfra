@@ -1,6 +1,7 @@
 import csv
 import secrets
 from collections import Counter
+from contextlib import ExitStack
 from datetime import timedelta
 from heapq import nsmallest
 from io import BytesIO
@@ -25,9 +26,9 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from qrcode.image.svg import SvgPathImage
 
 from . import attention
-from . import agent, conversations, macvendor
+from . import agent, busy, conversations, macvendor, metrics
 from .assistant import (ModelError, agent_config, config_problem, diagnostic_action, diagnostic_config, direct_action,
-                        model_action, scan_enabled, validated, vision_config)
+                        model_action, scan_enabled, time_limit, validated, vision_config)
 from .changes import note_change
 from .duplicates import other_holders, shared_ips
 from .importer import apply_csv, parse_csv, plan_csv
@@ -411,7 +412,7 @@ def assistant(request):
                'mac_lookup_available': bool(agent_model) and macvendor.enabled(),
                'scan_available': bool(agent_model) and scan_enabled()
                                  and request.user.has_perms(agent.TOOLS[agent.SCAN_TOOL][0]),
-               'model_problem': config_problem()}
+               'model_problem': config_problem(), 'time_limit': time_limit()}
     status = 200
     if request.method == 'POST' and not conversations.manage(request):
         conversation = conversations.current(request)
@@ -424,77 +425,91 @@ def assistant(request):
         diagnostic = not example and (followup is not None or request.POST.get('mode') == 'diagnostic')
         context['diagnostic_selected'] = diagnostic
         context['question'] = question[:limit]
-        if not 1 <= len(question) <= limit:
-            context['error'] = f'The question must be 1 to {limit} characters long.'
-            status = 400
-        elif agent_model and not diagnostic and (photo or not direct_action(question)):
+        guard, blocked = ExitStack(), ''
+        if 1 <= len(question) <= limit and (diagnostic or photo or not direct_action(question)):
             try:
-                text = agent.read_photo(photo) if photo else ''
-            except ValueError as exc:
-                context['error'] = str(exc)
+                guard.enter_context(busy.question(request.user))
+            except busy.Busy as exc:
+                blocked = str(exc)
+        try:
+            if not 1 <= len(question) <= limit:
+                context['error'] = f'The question must be 1 to {limit} characters long.'
                 status = 400
-            else:
-                asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
-                online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
-                result = agent.run(agent_model, request.user, asked, conversation.turns if conversation else [],
-                                   online=online, photo_text=text, written=question,
-                                   scan=context['scan_available'] and request.POST.get('network_scan') == '1')
-                result['photo_text'] = text
-                agent.keep_cards(request.session, result['proposals'])
-                context.update(agent_result=result, question='')
-        elif diagnostic:
-            if not request.user.has_perm('infra.view_service'):
-                raise PermissionDenied
-            try:
-                if not config:
-                    raise ValidationError('Local diagnostics are disabled. You can still search for equipment.')
-                device = followup_device(request, followup) if followup is not None else None
-                result = diagnostic_context(config, question, device=device)
-                context.update(result, diagnostic_followup=signing.dumps({
-                    'session': followup_session(request), 'user': request.user.pk,
-                    'device': result['diagnostic_device'].pk, 'revision': result['diagnostic_device'].revision,
-                }, salt=DIAGNOSTIC_FOLLOWUP_SALT))
-                if followup is not None:
-                    context['question'] = ''
-            except signing.BadSignature:
-                context['error'] = 'The report is out of date or belongs to another session. Start a new diagnostic.'
-                status = 409
-            except ValidationError as exc:
-                context['error'] = '; '.join(exc.messages)
-                status = 400
-            except (OSError, ValueError, TypeError) as exc:
-                slow = isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
-                context['error'] = ('The model did not answer in time. Use a faster model, or raise the time limit in '
-                                    'Assistant settings.' if slow else
-                                    'Diagnostics failed. Try again or open the availability panel.')
-                status = 400
-        else:
-            try:
-                action = validated(direct_action(question) or model_action(question))
-                if action['action'] == 'status':
-                    if not request.user.has_perm('infra.view_service'):
-                        raise ValidationError('Your account cannot view service status.')
-                    context.update(services_context())
-                    context['show_status'] = True
-                elif action['action'] == 'lookup':
-                    results = list(inventory(action['query']).prefetch_related('addresses')[:10])
-                    context.update(results=results, searched=True)
-                    if results and request.user.has_perm('infra.view_service'):
-                        context.update(services_context(results), show_lookup_services=True)
-                elif action['action'] == 'move':
-                    context.update(move_draft(request.user, action))
-                else:
-                    context['error'] = 'Unknown command. Try search SRV-01, status or move SRV-01 #1 U7.'
-            except (ValidationError, ValueError, OSError) as exc:
-                if isinstance(exc, ValidationError):
-                    context['error'] = '; '.join(exc.messages)
-                elif isinstance(exc, ModelError):
+            elif blocked:
+                context['error'], status = blocked, 429
+                metrics.observe('assistant_questions', None, 'busy')
+            elif agent_model and not diagnostic and (photo or not direct_action(question)):
+                try:
+                    text = agent.read_photo(photo) if photo else ''
+                except ValueError as exc:
                     context['error'] = str(exc)
-                elif isinstance(exc, OSError):
-                    context['error'] = 'The model could not be reached. The commands below work without it.'
+                    status = 400
                 else:
-                    context['error'] = 'The question could not be interpreted. Try one of the commands below.'
-                status = 400
+                    asked = f'{question}\n\nText read from a photo by a model, which may misread characters:\n{text}' if text else question
+                    online = macvendor.enabled() and request.POST.get('mac_lookup') == '1'
+                    with metrics.Timer('assistant_questions') as timer:
+                        result = agent.run(agent_model, request.user, asked, conversation.turns if conversation else [],
+                                           online=online, photo_text=text, written=question,
+                                           scan=context['scan_available'] and request.POST.get('network_scan') == '1')
+                        timer.outcome = 'stopped' if result['stopped'] else 'answered'
+                    result['photo_text'] = text
+                    agent.keep_cards(request.session, result['proposals'])
+                    context.update(agent_result=result, question='')
+            elif diagnostic:
+                if not request.user.has_perm('infra.view_service'):
+                    raise PermissionDenied
+                try:
+                    if not config:
+                        raise ValidationError('Local diagnostics are disabled. You can still search for equipment.')
+                    device = followup_device(request, followup) if followup is not None else None
+                    result = diagnostic_context(config, question, device=device)
+                    context.update(result, diagnostic_followup=signing.dumps({
+                        'session': followup_session(request), 'user': request.user.pk,
+                        'device': result['diagnostic_device'].pk, 'revision': result['diagnostic_device'].revision,
+                    }, salt=DIAGNOSTIC_FOLLOWUP_SALT))
+                    if followup is not None:
+                        context['question'] = ''
+                except signing.BadSignature:
+                    context['error'] = 'The report is out of date or belongs to another session. Start a new diagnostic.'
+                    status = 409
+                except ValidationError as exc:
+                    context['error'] = '; '.join(exc.messages)
+                    status = 400
+                except (OSError, ValueError, TypeError) as exc:
+                    slow = isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
+                    context['error'] = ('The model did not answer in time. Use a faster model, or raise the time limit in '
+                                        'Assistant settings.' if slow else
+                                        'Diagnostics failed. Try again or open the availability panel.')
+                    status = 400
+            else:
+                try:
+                    action = validated(direct_action(question) or model_action(question))
+                    if action['action'] == 'status':
+                        if not request.user.has_perm('infra.view_service'):
+                            raise ValidationError('Your account cannot view service status.')
+                        context.update(services_context())
+                        context['show_status'] = True
+                    elif action['action'] == 'lookup':
+                        results = list(inventory(action['query']).prefetch_related('addresses')[:10])
+                        context.update(results=results, searched=True)
+                        if results and request.user.has_perm('infra.view_service'):
+                            context.update(services_context(results), show_lookup_services=True)
+                    elif action['action'] == 'move':
+                        context.update(move_draft(request.user, action))
+                    else:
+                        context['error'] = 'Unknown command. Try search SRV-01, status or move SRV-01 #1 U7.'
+                except (ValidationError, ValueError, OSError) as exc:
+                    if isinstance(exc, ValidationError):
+                        context['error'] = '; '.join(exc.messages)
+                    elif isinstance(exc, ModelError):
+                        context['error'] = str(exc)
+                    elif isinstance(exc, OSError):
+                        context['error'] = 'The model could not be reached. The commands below work without it.'
+                    else:
+                        context['error'] = 'The question could not be interpreted. Try one of the commands below.'
+                    status = 400
+        finally:
+            guard.close()
         conversations.add_turn(request, conversation, question[:500], assistant_turn_summary(context),
                                'agent_result' in context)
         context['answered'] = True

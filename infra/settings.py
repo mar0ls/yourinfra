@@ -13,11 +13,14 @@ if not SECRET_KEY:
     SECRET_KEY = 'django-insecure-yourinfra-local-development-only'
 elif not DEBUG and len(SECRET_KEY) < 32:
     raise ImproperlyConfigured('YOURINFRA_SECRET_KEY must be at least 32 characters long.')
+# Earlier keys, still accepted for sessions, signed values and stored secrets until rotate_secrets has run.
+SECRET_KEY_FALLBACKS = [key.strip() for key in os.getenv('YOURINFRA_SECRET_KEY_FALLBACKS', '').split(',') if key.strip()]
 ALLOWED_HOSTS = os.getenv('YOURINFRA_HOSTS', 'localhost,127.0.0.1,[::1]').split(',')
 # Reverse proxies whose X-Forwarded-For is believed, as addresses or networks.
 TRUSTED_PROXIES = [ip_network(item.strip())
                    for item in os.getenv('YOURINFRA_TRUSTED_PROXIES', '').split(',') if item.strip()]
 ROOT_URLCONF = 'infra.urls'
+TEST_RUNNER = 'tests.runner.Runner'
 INSTALLED_APPS = [
     'infra', 'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
@@ -37,12 +40,14 @@ TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP
               'OPTIONS': {'context_processors': ['django.template.context_processors.request',
                                                   'django.contrib.auth.context_processors.auth',
                                                   'django.contrib.messages.context_processors.messages',
-                                                  'infra.security.connection']}}]
+                                                  'infra.security.connection', 'infra.sso.context']}}]
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3',
                          'NAME': os.getenv('YOURINFRA_DB', str(BASE_DIR / 'yourinfra.sqlite3')),
                          # A transaction takes the write lock when it starts and others wait for it. Taking it
                          # later fails at once with "database is locked" when two requests write together.
-                         'OPTIONS': {'transaction_mode': 'IMMEDIATE', 'timeout': 20}}}
+                         # WAL lets pages be read while a write is in progress.
+                         'OPTIONS': {'transaction_mode': 'IMMEDIATE', 'timeout': 20,
+                                     'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'}}}
 if os.getenv('POSTGRES_HOST'):
     DATABASES['default'] = {'ENGINE': 'django.db.backends.postgresql', 'HOST': os.environ['POSTGRES_HOST'],
                             'NAME': os.getenv('POSTGRES_DB', 'yourinfra'), 'USER': os.getenv('POSTGRES_USER', 'yourinfra'),
@@ -78,13 +83,19 @@ RATE_LIMIT = _count('YOURINFRA_RATE_LIMIT', 600)                # per client add
 API_RATE_LIMIT = _count('YOURINFRA_API_RATE_LIMIT', 120)        # per API account
 ASSISTANT_RATE_LIMIT = _count('YOURINFRA_ASSISTANT_RATE_LIMIT', 20)  # questions per account
 AGENT_TIME_LIMIT = _count('YOURINFRA_AGENT_TIME_LIMIT', 90)         # seconds for one agent question
+MAX_AGENT_TIME_LIMIT = 600                                      # the read timeout of the proxy example in README
+AGENT_CONCURRENCY = _count('YOURINFRA_AGENT_CONCURRENCY', 4)    # model questions answered at once, all accounts
 API_FAILURE_LIMIT = 20                                          # refused tokens per address in five minutes
 REQUIRE_TWO_FACTOR = os.getenv('YOURINFRA_REQUIRE_2FA') == '1'
+LOG_FORMAT = os.getenv('YOURINFRA_LOG_FORMAT', 'text')
+if LOG_FORMAT not in ('text', 'json'):
+    raise ImproperlyConfigured('YOURINFRA_LOG_FORMAT must be text or json.')
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'formatters': {'line': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
-    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'line'}},
+    'formatters': {'text': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'},
+                   'json': {'()': 'infra.logs.JsonFormatter'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': LOG_FORMAT}},
     'loggers': {'infra': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
                 # Without this, an unhandled error leaves no trace when DEBUG is off.
                 'django.request': {'handlers': ['console'], 'level': 'ERROR', 'propagate': False}},
@@ -99,6 +110,27 @@ STORAGES = {
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage' if not DEBUG
                                else 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 }
+# Bearer token for /metrics/; without it the endpoint answers 404.
+METRICS_TOKEN = os.getenv('YOURINFRA_METRICS_TOKEN', '')
+# Audit entries older than this many days are removed by housekeeping; 0 keeps them all.
+AUDIT_RETENTION_DAYS = _count('YOURINFRA_AUDIT_RETENTION_DAYS', 0)
+# Sign-in through an OpenID Connect provider (README, "Single sign-on").
+SSO_ISSUER = os.getenv('YOURINFRA_SSO_ISSUER', '').rstrip('/')
+SSO_CLIENT_ID = os.getenv('YOURINFRA_SSO_CLIENT_ID', '')
+SSO_CLIENT_SECRET = os.getenv('YOURINFRA_SSO_CLIENT_SECRET', '')
+SSO_LABEL = os.getenv('YOURINFRA_SSO_LABEL', '') or 'single sign-on'
+SSO_SCOPES = os.getenv('YOURINFRA_SSO_SCOPES', '') or 'openid profile email'
+SSO_USERNAME_CLAIM = os.getenv('YOURINFRA_SSO_USERNAME_CLAIM', '') or 'preferred_username'
+SSO_GROUPS_CLAIM = os.getenv('YOURINFRA_SSO_GROUPS_CLAIM', '') or 'groups'
+SSO_ADMIN_GROUP = os.getenv('YOURINFRA_SSO_ADMIN_GROUP', '')
+SSO_NEW_ACCOUNTS = os.getenv('YOURINFRA_SSO_NEW_ACCOUNTS', '') or 'off'
+SSO_PASSWORDS = os.getenv('YOURINFRA_SSO_PASSWORDS', '') or 'on'
+if SSO_ISSUER and not (SSO_ISSUER.startswith('https://') or DEBUG) or SSO_ISSUER and not SSO_CLIENT_ID:
+    raise ImproperlyConfigured('YOURINFRA_SSO_ISSUER must be an https:// address and needs YOURINFRA_SSO_CLIENT_ID.')
+if SSO_NEW_ACCOUNTS not in ('off', 'viewer'):
+    raise ImproperlyConfigured('YOURINFRA_SSO_NEW_ACCOUNTS must be off or viewer.')
+if SSO_PASSWORDS not in ('on', 'off'):
+    raise ImproperlyConfigured('YOURINFRA_SSO_PASSWORDS must be on or off.')
 # Optional outbound channels for the attention digest (notify_attention).
 YOURINFRA_NTFY_URL = os.getenv('YOURINFRA_NTFY_URL', '')
 YOURINFRA_NTFY_TOKEN = os.getenv('YOURINFRA_NTFY_TOKEN', '')

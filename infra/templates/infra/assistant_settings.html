@@ -29,7 +29,7 @@
     {% if not ssh_key %}<p class="muted">ARP sources need an SSH key: set <code>YOURINFRA_SSH_KEY</code> to its file.</p>{% endif %}
   </section>
   {% if not password_recent %}<section class="panel" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm</h2>
-    <div class="form-grid single"><div class="field"><label for="id_password">Current password</label><input type="password" name="password" id="id_password" autocomplete="current-password" required></div></div>
+    <div class="form-grid single">{% include 'infra/_confirm.html' with field_id='id_password' %}</div>
   </section>{% endif %}
   <div class="form-actions"><button class="button primary" name="action" value="save">Save</button><button class="button" name="action" value="test">Test connection</button>{% if saved %}<button class="button ghost" name="action" value="reset">Use environment settings</button>{% endif %}</div>
 </form>

@@ -4,6 +4,7 @@ import socket
 import ssl
 from http.client import HTTPException, HTTPSConnection
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
@@ -36,16 +37,28 @@ class _PinnedHTTPSHandler(HTTPSHandler):
         return self.do_open(self._connection_class, req)
 
 
-def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, headers=None, fingerprint=None):
+def proxies(internet):
+    """Services on the internet go through HTTPS_PROXY and NO_PROXY of the environment; servers on the LAN never do."""
+    return ProxyHandler() if internet else ProxyHandler({})
+
+
+def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, headers=None, fingerprint=None,
+                 internet=False, form=None):
+    """GET, or POST `data` as JSON or `form` as form fields, and return the JSON answer."""
     merged = {'Accept': 'application/json'}
     if token:
         merged['Authorization'] = f'Bearer {token}'
     if headers:
         merged.update(headers)
+    body = None
     if data is not None:
         merged['Content-Type'] = 'application/json'
-    request = Request(url, data=json.dumps(data).encode() if data is not None else None, headers=merged)
-    handlers = [ProxyHandler({}), NoRedirect()]
+        body = json.dumps(data).encode()
+    elif form is not None:
+        merged['Content-Type'] = 'application/x-www-form-urlencoded'
+        body = urlencode(form).encode()
+    request = Request(url, data=body, headers=merged)
+    handlers = [proxies(internet), NoRedirect()]
     if fingerprint:
         handlers.append(_PinnedHTTPSHandler(fingerprint))
     try:
@@ -62,11 +75,11 @@ def request_json(url, *, token='', data=None, timeout=8, max_bytes=4_000_000, he
         raise ValueError('Upstream body is nested too deeply') from None
 
 
-def request_text(url, *, timeout=5, max_bytes=1024):
-    """GET a short plain-text answer, without proxies or redirects. Returns (status, text)."""
+def request_text(url, *, timeout=5, max_bytes=1024, internet=False):
+    """GET a short plain-text answer, without redirects. Returns (status, text)."""
     request = Request(url, headers={'Accept': 'text/plain', 'User-Agent': 'YourInfra'})
     try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
+        with build_opener(proxies(internet), NoRedirect()).open(request, timeout=timeout) as response:
             return response.status, response.read(max_bytes).decode('utf-8', 'replace')
     except HTTPError as exc:
         return exc.code, ''

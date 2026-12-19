@@ -9,7 +9,7 @@
 \usepackage{graphicx,xcolor,float,booktabs,tabularx,longtable,array,enumitem,caption,fancyhdr,titlesec,listings}
 \usepackage[most]{tcolorbox}
 % The release this manual describes; it must match the git tag.
-\newcommand{\appversion}{0.2.3}
+\newcommand{\appversion}{0.2.4}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={YourInfra User Manual}, pdfsubject={Version \appversion}}
 \newcommand{\releasedate}{16 December 2026}
@@ -96,7 +96,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<the printed value>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.3
+  mar0ls/yourinfra:0.2.4
 docker exec -it yourinfra python manage.py createsuperuser
 \end{lstlisting}
 
@@ -112,7 +112,7 @@ a \texttt{.env} file:
 \begin{lstlisting}
 services:
   app:
-    image: mar0ls/yourinfra:0.2.3
+    image: mar0ls/yourinfra:0.2.4
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -308,6 +308,12 @@ From 0.2.2 and earlier to 0.2.3: the network scan is new. Where \ui{Assistant se
 starts switched off there; otherwise it is on unless \texttt{YOURINFRA\_SCAN=0}. Sessions in the browser need the
 permission to open remote sessions, which only administrators have at first.
 
+From 0.2.3 and earlier to 0.2.4: the SQLite database switches to WAL on the first start, so
+\texttt{yourinfra.sqlite3-wal} and \texttt{-shm} appear beside it and belong to it. Copy the files only with the
+application stopped; \texttt{backup\_db} is safe at any time and writes one file. The time limit for one answer is
+at most 600 seconds, and a saved value above that is lowered. Each account asks one model question at a time,
+and only one network scan runs at a time.
+
 With PostgreSQL (see the \texttt{db} service in \texttt{docker-compose.yml}) use \texttt{pg\_dump} and encrypt
 the dump on its way out. \texttt{set -o pipefail} makes a failed dump noticed.
 
@@ -320,10 +326,45 @@ docker compose exec -T db pg_dump -U yourinfra -Fc yourinfra \
 
 \subsection{Data at rest}
 
-The running database is not encrypted by the application; only the authenticator secrets in it are, with a key
-derived from \texttt{YOURINFRA\_SECRET\_KEY}. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker
+The running database is not encrypted by the application; only the authenticator secrets and the model's API key in
+it are, with a key derived from \texttt{YOURINFRA\_SECRET\_KEY}. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker
 or an encrypted ZFS dataset). Keep the secret key with your recovery material, apart from the backups: after a
 restore under another key, two-factor sign-in accepts only recovery codes until it is set up again.
+
+\subsection{Without internet access}\label{sec:offline}
+
+Once running, YourInfra needs no internet connection. Its pages load nothing from outside. The features that use
+the internet stay off unless you set them: single sign-on, OpenAI and DeepSeek, and the MAC vendor lookup.
+
+To install, save the image to a file on a machine with internet access, copy the file over and load it. Do the
+same with the two Guacamole images if you use the \texttt{remote} profile.
+
+\begin{lstlisting}
+docker pull mar0ls/yourinfra:0.2.4
+docker save mar0ls/yourinfra:0.2.4 | gzip > yourinfra.tar.gz
+# on the server
+docker load -i yourinfra.tar.gz
+\end{lstlisting}
+
+For the assistant, run Ollama or vLLM on your network (section~\ref{sec:model}), with the model downloaded where
+the internet is reachable and copied over. \texttt{YOURINFRA\_ALLOW\_CLOUD=0} forbids the external services, also
+in \ui{Assistant settings}. Two-factor codes need the server's clock to be correct, so point the host at an NTP
+server on your network.
+
+A sign-in provider, model server or ntfy server can use a certificate from your own CA. In
+that case, give the container the CA certificate in PEM format and set \texttt{SSL\_CERT\_FILE} to its path. The
+public CAs stay trusted. Without the CA certificate, the log shows \texttt{CERTIFICATE\_VERIFY\_FAILED} and the
+sign-in page says that the provider cannot be reached.
+
+\begin{lstlisting}
+services:
+  app:
+    environment:
+      SSL_CERT_FILE: /etc/yourinfra/ca.pem
+    volumes:
+      - yourinfra-data:/data
+      - ./ca.pem:/etc/yourinfra/ca.pem:ro
+\end{lstlisting}
 
 \section{Finding your way}
 
@@ -732,8 +773,10 @@ until \ui{Use environment settings} removes them. \ui{Load models} turns the two
 server offers. OpenAI, DeepSeek and other services on the internet need \ui{Allow an external service} ticked and an
 API key; the environment can forbid them with \texttt{YOURINFRA\_ALLOW\_CLOUD=0}. The current password is asked for
 and then not again for 15 minutes. The key is stored encrypted and dropped when the provider or server address changes.
-\ui{Seconds for one answer} gives a slow model more time than the default 90 seconds
-(\texttt{YOURINFRA\_AGENT\_TIME\_LIMIT}); a proxy in front of the application must wait as long.
+\ui{Seconds for one answer} gives a slow model more time than the default 90 seconds, up to 600
+(\texttt{YOURINFRA\_AGENT\_TIME\_LIMIT}); a proxy in front of the application must wait as long. While it waits,
+the page counts the seconds. An account asks one question at a time, and at most four are answered at once for
+all accounts (\texttt{YOURINFRA\_AGENT\_CONCURRENCY}); only one network scan runs at a time.
 
 \shot[0.8\linewidth]{assistant-settings}{Choosing and testing the model.}
 
@@ -915,6 +958,8 @@ alone, so that printers do not print.
 A host knows only the neighbours of its own segment. Other hosts can be named under \ui{Assistant settings} as
 \texttt{user@host}; a scan then reads their ARP tables over SSH with the key in \texttt{YOURINFRA\_SSH\_KEY}. Make a key
 for this alone and limit it on each host with \texttt{restrict,command="ip neigh show"} in \texttt{authorized\_keys}.
+Host keys are remembered in a \texttt{known\_hosts} file beside the database, or in the file named by
+\texttt{YOURINFRA\_SSH\_KNOWN\_HOSTS}.
 The tables are read after the probes, so a router between the application and a VLAN has looked up every address
 that is in use there.
 
@@ -994,6 +1039,27 @@ administrator can on the host:
 docker compose exec app python manage.py reset_2fa alex
 \end{lstlisting}
 
+\subsection{Single sign-on}\label{sec:sso}
+
+With an OpenID Connect provider (Keycloak, Microsoft Entra ID, Authentik, Google) the sign-in page shows
+\ui{Sign in with \ldots}. Register a confidential client with this redirect address, and set the three
+variables below:
+
+\begin{lstlisting}
+https://<host>/login/sso/callback/
+YOURINFRA_SSO_ISSUER=https://id.example.com/realms/it
+YOURINFRA_SSO_CLIENT_ID=yourinfra
+YOURINFRA_SSO_CLIENT_SECRET=...
+\end{lstlisting}
+
+The first sign-in links the person to the account whose user name equals their \texttt{preferred\_username}
+(or the claim in \texttt{YOURINFRA\_SSO\_USERNAME\_CLAIM}); later ones follow that link. Someone without an account
+is refused, unless \texttt{YOURINFRA\_SSO\_NEW\_ACCOUNTS=viewer} creates one that can only look.
+\texttt{YOURINFRA\_SSO\_ADMIN\_GROUP} makes members of that group administrators, and takes it away from
+others, at each sign-in. \texttt{YOURINFRA\_SSO\_PASSWORDS=off} keeps password sign-in for administrators only.
+A session opened through the provider is not asked for the local authenticator, so require the second factor at
+the provider. Pages that ask for the current password send an account without one to the provider again.
+
 \subsection{Audit log}\label{sec:audit}
 
 \shot[0.9\linewidth]{audit-log}{The audit log, filtered to changes made in the application.}
@@ -1010,6 +1076,23 @@ Sign-ins, failures, blocked attempts and requests are written to the container's
 \begin{lstlisting}
 docker compose logs app
 \end{lstlisting}
+
+\subsection{Monitoring and maintenance}
+
+With \texttt{YOURINFRA\_METRICS\_TOKEN} set, \texttt{/metrics} serves Prometheus metrics to a request with that
+bearer token: counts of the inventory, monitor states, audit entries, the database size, and assistant questions
+and network scans with their outcome and duration. \texttt{YOURINFRA\_LOG\_FORMAT=json} writes the log as one
+JSON object per line.
+
+Run this daily, for example from cron. It removes expired sessions, and audit entries older than
+\texttt{YOURINFRA\_AUDIT\_RETENTION\_DAYS} when that is set:
+
+\begin{lstlisting}
+docker compose exec -T app python manage.py housekeeping
+\end{lstlisting}
+
+To change the secret key, put the old one in \texttt{YOURINFRA\_SECRET\_KEY\_FALLBACKS}, set the new one, recreate
+the container, run \texttt{python manage.py rotate\_secrets}, then remove the fallback.
 
 \section{Security}
 
@@ -1100,6 +1183,17 @@ YOURINFRA\_VLLM\_TOKEN, OPENAI\_API\_KEY, YOURINFRA\_ALLOW\_CLOUD & Model creden
 YOURINFRA\_AGENT & \texttt{1} enables the agent and, with a local Ollama, diagnostics \\
 YOURINFRA\_VISION\_MODEL & Model that reads photos \\
 YOURINFRA\_MAC\_LOOKUP & \texttt{1} offers an online lookup of MAC vendors \\
+YOURINFRA\_AGENT\_TIME\_LIMIT & Seconds for one assistant question (90; at most 600) \\
+YOURINFRA\_AGENT\_CONCURRENCY & Model questions answered at once, all accounts (4) \\
+YOURINFRA\_SECRET\_KEY\_FALLBACKS & Earlier secret keys while changing it \\
+YOURINFRA\_SSO\_ISSUER, \_CLIENT\_ID, \_CLIENT\_SECRET, \_LABEL, \_SCOPES & Single sign-on provider \\
+YOURINFRA\_SSO\_USERNAME\_CLAIM, \_GROUPS\_CLAIM, \_ADMIN\_GROUP & Which account, and who is an administrator \\
+YOURINFRA\_SSO\_NEW\_ACCOUNTS, \_PASSWORDS & \texttt{viewer} creates accounts; \texttt{off} keeps passwords for administrators \\
+YOURINFRA\_METRICS\_TOKEN & Bearer token for \texttt{/metrics} \\
+YOURINFRA\_LOG\_FORMAT & \texttt{text} or \texttt{json} \\
+YOURINFRA\_AUDIT\_RETENTION\_DAYS & Days of audit log kept by \texttt{housekeeping} (0 keeps all) \\
+HTTPS\_PROXY, NO\_PROXY & Proxy for services on the internet only \\
+SSL\_CERT\_FILE & PEM file with your own CA, trusted besides the public ones (section~\ref{sec:offline}) \\
 YOURINFRA\_DEBUG & Development only; never on a network \\
 \bottomrule
 \end{longtable}

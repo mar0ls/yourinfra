@@ -564,7 +564,7 @@ class MacVendorLookup(TestCase):
     def test_only_prefixes_are_sent_and_only_with_consent(self, wire, online, sleep):
         wire.side_effect = [finish('Dell.')]
         response = self.ask('who made 4c-d9-8f-00-11-22 and da:a1:19:00:11:22?', mac_lookup='1')
-        online.assert_called_once_with('https://api.macvendors.com/4C:D9:8F')
+        online.assert_called_once_with('https://api.macvendors.com/4C:D9:8F', internet=True)
         self.assertIn('MAC vendors looked up online', sent(wire))
         self.assertIn('Dell Inc.', sent(wire))
         self.assertContains(response, 'MAC vendors looked up online (2)')

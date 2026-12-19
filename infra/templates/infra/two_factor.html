@@ -5,7 +5,12 @@
 {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
 {% if required and not active %}<p class="alert alert-warning" role="status">{% include 'infra/_icon.html' with name='alert' %}<span>This installation requires two-factor sign-in. Turn it on to continue.</span></p>{% endif %}
 
-{% if recovery_codes %}
+{% if sso_only %}
+<section class="panel narrow" aria-labelledby="sso">
+  <h2 id="sso">Signed in with {{ sso_label }}</h2>
+  <p>Your account has no password here, so a second factor is set up at {{ sso_label }}, which asks for it when you sign in.</p>
+</section>
+{% elif recovery_codes %}
 <section class="panel narrow" aria-labelledby="recovery">
   <h2 id="recovery">Recovery codes</h2>
   <p>Each works once if the authenticator is unavailable. Store them now, for example in your password manager: <strong>they are not shown again.</strong></p>

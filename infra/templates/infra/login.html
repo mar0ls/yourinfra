@@ -17,13 +17,18 @@
   <p class="error" role="alert">{{ throttle_error }}</p>
   <p><a class="button" href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Back to sign-in</a></p>
   {% else %}
+  {% if sso_enabled %}
+  <p><a class="button primary login-sso" href="{% url 'sso_login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Sign in with {{ sso_label }}</a></p>
+  {% endif %}
+  {% if sso_passwords_hidden and not form.errors %}<details class="login-password"><summary>Administrator sign-in with a password</summary>{% endif %}
   <form method="post" action="{% url 'login' %}">
     {% csrf_token %}
     {% for error in form.non_field_errors %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endfor %}
     {% for field in form %}<p><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</p>{% endfor %}
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-    <button class="button primary">Sign in</button>
+    <button type="submit" class="button{% if not sso_enabled %} primary{% endif %}">Sign in{% if sso_enabled %} with a password{% endif %}</button>
   </form>
+  {% if sso_passwords_hidden and not form.errors %}</details>{% endif %}
   {% endif %}
 </section>
 </div>

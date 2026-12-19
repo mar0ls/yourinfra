@@ -114,7 +114,8 @@ class TwoFactorGate:
                 if request.session.get(SESSION_KEY) != stamp(record):
                     logout(request)
                     return redirect_to_login(request.get_full_path())
-            elif settings.REQUIRE_TWO_FACTOR and request.path_info not in (
+            # A session opened through single sign-on had its factors asked for by the provider.
+            elif settings.REQUIRE_TWO_FACTOR and not request.session.get('sso') and request.path_info not in (
                     reverse('two_factor'), reverse('logout'), reverse('password_change')):
                 return redirect('two_factor')
         return self.get_response(request)

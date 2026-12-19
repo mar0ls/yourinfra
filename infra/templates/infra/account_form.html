@@ -39,4 +39,14 @@
   </section>
   <div class="form-actions"><button class="button primary">{% if creating %}Add account{% else %}Save changes{% endif %}</button><a class="button ghost" href="{% url 'accounts' %}">Cancel</a></div>
 </form>
+{% if identities %}
+<form method="post" class="record-form">
+  {% csrf_token %}
+  <section class="panel" aria-labelledby="account-sso">
+    <h2 id="account-sso">Single sign-on</h2>
+    <ul class="identity-list">{% for identity in identities %}<li><code>{{ identity.subject }}</code> at {{ identity.issuer }}{% if identity.last_used %}, last used {{ identity.last_used|date:'Y-m-d H:i' }}{% endif %} <button class="button ghost" name="unlink_identity" value="{{ identity.pk }}">Unlink</button></li>{% endfor %}</ul>
+    <p class="muted">Unlink an identity that was linked to the wrong account; the next sign-in links it by user name again.</p>
+  </section>
+</form>
+{% endif %}
 {% endblock %}

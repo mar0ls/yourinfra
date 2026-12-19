@@ -42,7 +42,7 @@ class AssistantSettingsForm(forms.ModelForm):
         labels = {'agent': 'Agent: works through tools and proposes changes as cards',
                   'cloud': 'Allow an external service: questions and inventory records are sent to it',
                   'scan': 'Let the agent scan recorded private networks when a person asks for it'}
-        help_texts = {'time_limit': 'From 30 to 1800. Blank for the default, 90 unless the environment sets another. '
+        help_texts = {'time_limit': 'From 30 to 600. Blank for the default, 90 unless the environment sets another. '
                                     'A reasoning model on a slow computer can need 600.',
                       'arp_hosts': 'One user@host or user@host:port per line. A scan reads their ARP tables over SSH.',
                       'model': 'Load the list from the server, or type the name, e.g. qwen3.5:4b.',

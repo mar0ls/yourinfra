@@ -45,6 +45,9 @@ flowchart LR
   device -- lease hostname, LLDP name --> cli
   app -- typed question; with the agent, also tool results and photos --> model
   app -- MAC prefixes, when ticked --> oui[MAC vendor service, optional]
+  browser -- sign-in redirect --> idp[OpenID Connect provider, optional]
+  app -- code for an ID token --> idp
+  prom[Prometheus, optional] -- token --> app
 ```
 
 Actors: an anonymous host on the network, an operator with limited permissions, an account manager, an auditor, an administrator, a token holder, a hostile LAN device, a compromised upstream service, and someone with access to the host or its volume.
@@ -85,7 +88,8 @@ The categories below describe the application as a whole. The findings table tra
 - API tokens are random, stored as SHA-256 hashes, expire, are revoked by a new password and are refused when the account is disabled (T7). A stolen token or session works until it expires or is revoked.
 - Accounts: without administrator status one can manage only accounts that hold nothing one lacks and are not staff or administrators, and can give out only permissions one holds (T23). The last active administrator cannot be removed. Disabling an account blocks its tokens; existing browser sessions end at their next request because the account is gone or inactive.
 - Discovery data is spoofable by design: DHCP hostnames, LLDP neighbour names and cloned MACs are chosen by devices, so name matching is opt-in (T4). Proxmox data comes from an authenticated API but is matched by name only after MAC and asset ID.
-- Residual: one-time codes can be phished and relayed in real time; there is no WebAuthn. Without `YOURINFRA_REQUIRE_2FA` an account may have a password only.
+- Single sign-on (OpenID Connect) uses the code flow with PKCE, a state bound to the session for ten minutes and a nonce; the ID token comes from the token endpoint over verified HTTPS and its issuer, audience, authorized party, expiry and nonce are checked (T40). An identity is linked by its `sub`; the first sign-in links it by user name.
+- Residual: one-time codes can be phished and relayed in real time; there is no WebAuthn. Without `YOURINFRA_REQUIRE_2FA` an account may have a password only. A session opened through the provider relies on the provider's second factor.
 
 ### Tampering
 
@@ -110,7 +114,7 @@ The categories below describe the application as a whole. The findings table tra
 
 ### Denial of service
 
-- Requests over 1 MiB are refused, gunicorn workers time out, sign-ins, requests, API calls and assistant questions are limited (T12), lists are paginated, and the assistant has a bounded action set. Rack label pages are bounded by the rack height; export and backup are local commands, not web routes.
+- Requests over 1 MiB are refused, gunicorn workers time out, sign-ins, requests, API calls and assistant questions are limited (T12), lists are paginated, and the assistant has a bounded action set. A model question holds a worker thread for up to 600 s, so each account asks one at a time and `YOURINFRA_AGENT_CONCURRENCY` caps them for all accounts; one network scan runs at a time (T41). Rack label pages are bounded by the rack height; export and backup are local commands, not web routes.
 - The notification command uses a 10 s network timeout and attempts every configured channel before failing.
 - Residual: the limits count requests after they reach a worker and do not protect against a flood; use a proxy for that. Someone sharing an address (NAT, an unconfigured proxy) can use up its limit for others. Export and backup scan the whole database, and a very large inventory makes them slow.
 
@@ -164,6 +168,9 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 | T36 | Spoofing, Disclosure | Medium | The SSH key for ARP sources could be stolen with the host or the container and used elsewhere. | Design review | A key of its own, limited on each source | Partly mitigated: the key is a mounted file, not stored in the database; the README limits it with `restrict,command=`; only administrators name sources, the values cannot become ssh options, host keys are pinned on first use. A source that is not limited gives the key holder a shell. |
 | T37 | Elevation of privilege | Medium | With Guacamole, the shared key is enough to open sessions to anything Guacamole reaches, and the token travels in a URL. | Design review | Keep the key secret, make tokens short | Partly mitigated: a permission of its own, only recorded addresses of a device, tokens valid for 60 s, sessions in the audit log, no device login stored, cross-site requests refused. Proxy logs can hold a token until it expires. |
 | T38 | Spoofing | Medium | Sessions through Guacamole do not verify SSH host keys, and trust an RDP certificate the first time, so someone on the path can pose as the device and collect the typed login. | Design review, tests | Use them on a trusted network | Accepted: stated in the README. Local programs reached through the `ssh://` link check host keys as usual. |
+| T40 | Spoofing, Elevation of privilege | Medium | With single sign-on, whoever controls the provider, or a claim users can edit there, decides which account a person gets; the admin group grants administration. | Design review, tests | Link by `sub` after the first sign-in, check the ID token, keep account creation and administration opt-in | Partly mitigated: no account is created unless `YOURINFRA_SSO_NEW_ACCOUNTS=viewer`, and then with view permissions only; administration follows the group only with `YOURINFRA_SSO_ADMIN_GROUP`; an account linked to one identity refuses another; turned-off accounts stay out; links and admin changes are logged. The README asks for a user-name claim that users cannot change. The ID token signature is not checked, which OpenID Connect allows for a token received directly over TLS. |
+| T41 | Denial of service | Low | Model questions and scans run inside the request; enough of them at once would leave no worker for other pages. | Audit 2026-12-19 | Limit them across worker processes | Mitigated: one question per account, at most `YOURINFRA_AGENT_CONCURRENCY` (default 4 of 12 threads) for all, one scan at a time; held with file locks that the system releases when a worker dies; time limit at most 600 s. |
+| T42 | Disclosure | Low | `/metrics` gives counts of the inventory and of assistant use. | Design review | Off unless a token is set | Mitigated: 404 without `YOURINFRA_METRICS_TOKEN`, 401 for a wrong bearer token compared in constant time; only counts, no names or addresses. |
 | T34 | Disclosure | Low | Assistant conversations are now kept in the database and in backups, including text a person pasted. | Design review | Keep them per account, bounded and deletable | Accepted: each account sees only its own, at most 20 conversations of 20 turns (questions cut to 500 characters), deletable one by one; cards and photos are not stored; removing the account removes them. Administrators with database access can read them. |
 
 ## Accepted by design
@@ -171,7 +178,7 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 - Staff who may edit users can grant themselves any permission (Django administration).
 - `auth.change_user` lets a manager set the password of, and so act as, any account that holds no more than the manager does and is not staff or an administrator.
 - `view_device` includes addresses, notes and the change history, which can mention racks.
-- Whoever controls the host, the volume or the secret key controls the application. The live database is not encrypted by the application: a key for it would have to sit on the same host.
+- Whoever controls the host, the volume or the secret key controls the application. The live database is not encrypted by the application: a key for it would have to sit on the same host. A leaked secret key can be replaced without losing the stored secrets: the old one goes to `YOURINFRA_SECRET_KEY_FALLBACKS`, `rotate_secrets` seals them again, then the fallback is removed.
 - API tokens do not ask for a second factor, and one-time codes are not phishing resistant.
 - A cloned MAC rewrites the recorded IP on the next DHCP sync; MAC addresses do not authenticate anything.
 - With a model enabled, the typed question leaves the application; with the agent, so do earlier turns of the conversation and the device, rack and network records its tools return. A cloud provider needs explicit opt-in. An enabled `notify_attention` channel sends the attention counts and links to your installation to ntfy or an SMTP server; both are off by default.
@@ -185,7 +192,8 @@ Severity assumes a LAN installation. Anything reachable from the internet raises
 - Keep the application on a trusted network or a VPN; use a TLS proxy and set the trusted proxy address (T3).
 - Use `--trust-hostnames` and `--trust-names` only after reading the preview (T4).
 - Delete API tokens that are no longer needed; a new password revokes all of an account's tokens (T7).
-- Require two-factor sign-in with `YOURINFRA_REQUIRE_2FA=1`, or turn it on at least for administrators (T24).
+- Require two-factor sign-in with `YOURINFRA_REQUIRE_2FA=1`, or turn it on at least for administrators (T24). With single sign-on, require the second factor at the provider and use a user-name claim people cannot edit (T40).
+- Run `housekeeping` daily, so that expired sessions do not pile up, and set `YOURINFRA_AUDIT_RETENTION_DAYS` if the audit log may not be kept for ever.
 - Behind a proxy set `YOURINFRA_TRUSTED_PROXIES`, so that limits apply per client; leave flood protection to the proxy (T12).
 - Grant `auth.*_user` and `view_auditentry` deliberately; an account manager can act as any account no wider than their own.
 - Run `backup_db` regularly (or `pg_dump` through `encrypt_backup`), keep the copies off the host and the passphrase apart from them, and put the data volume on an encrypted disk (T17).

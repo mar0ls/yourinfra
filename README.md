@@ -60,8 +60,8 @@ Django with SQLite or PostgreSQL. The application is one container; SSH, RDP and
 | **Racks** | Front and rear elevation, free units that open the device form, a search for room of a given height, printable QR labels. |
 | **Network** | Ports and cables, VLANs, IP networks with reserved ranges, address counts and the first available address. |
 | **Data in and out** | CSV import with a preview, CSV and JSON export, a JSON API with per-user tokens. Discovery from DHCP leases, LLDP, Proxmox VE and, through the assistant, a network scan. |
-| **Operations** | Overview of expired warranties, duplicate addresses, missing locations and uncabled ports, with an ntfy or e-mail digest. Service state from an external monitor. |
-| **Access** | Accounts, permissions and an audit log in the application, two-factor sign-in, rate limits, encrypted backups. |
+| **Operations** | Overview of expired warranties, duplicate addresses, missing locations and uncabled ports, with an ntfy or e-mail digest. Service state from an external monitor. Prometheus metrics and JSON logs. |
+| **Access** | Accounts, permissions and an audit log in the application, single sign-on with OpenID Connect, two-factor sign-in, rate limits, encrypted backups. |
 | **Remote sessions** | SSH and RDP links for local programs, a connection list for mRemoteNG, and optional sessions in the browser. |
 | **Assistant** | Optional. With a local model, or a cloud one that you allow, it turns pasted output or a photo of a label into a card that you check and save. |
 
@@ -71,7 +71,7 @@ Django with SQLite or PostgreSQL. The application is one container; SSH, RDP and
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(50))')" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.3
+  mar0ls/yourinfra:0.2.4
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -85,7 +85,7 @@ Published image:
 docker run -d --name yourinfra -p 127.0.0.1:8000:8000 \
   -e YOURINFRA_SECRET_KEY="<at least 32 random characters>" \
   -v yourinfra-data:/data \
-  mar0ls/yourinfra:0.2.3
+  mar0ls/yourinfra:0.2.4
 docker exec -it yourinfra python manage.py createsuperuser
 ```
 
@@ -94,7 +94,7 @@ With Compose, saved as `docker-compose.yml` (also in [`examples/docker-compose.i
 ```yaml
 services:
   app:
-    image: mar0ls/yourinfra:0.2.3
+    image: mar0ls/yourinfra:0.2.4
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -123,6 +123,27 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
       YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      YOURINFRA_AGENT_CONCURRENCY: ${YOURINFRA_AGENT_CONCURRENCY:-}
+      # Earlier secret keys during a rotation (README, "Changing the secret key").
+      YOURINFRA_SECRET_KEY_FALLBACKS: ${YOURINFRA_SECRET_KEY_FALLBACKS:-}
+      # Sign-in through an OpenID Connect provider (README, "Single sign-on").
+      YOURINFRA_SSO_ISSUER: ${YOURINFRA_SSO_ISSUER:-}
+      YOURINFRA_SSO_CLIENT_ID: ${YOURINFRA_SSO_CLIENT_ID:-}
+      YOURINFRA_SSO_CLIENT_SECRET: ${YOURINFRA_SSO_CLIENT_SECRET:-}
+      YOURINFRA_SSO_LABEL: ${YOURINFRA_SSO_LABEL:-}
+      YOURINFRA_SSO_SCOPES: ${YOURINFRA_SSO_SCOPES:-}
+      YOURINFRA_SSO_USERNAME_CLAIM: ${YOURINFRA_SSO_USERNAME_CLAIM:-}
+      YOURINFRA_SSO_GROUPS_CLAIM: ${YOURINFRA_SSO_GROUPS_CLAIM:-}
+      YOURINFRA_SSO_ADMIN_GROUP: ${YOURINFRA_SSO_ADMIN_GROUP:-}
+      YOURINFRA_SSO_NEW_ACCOUNTS: ${YOURINFRA_SSO_NEW_ACCOUNTS:-}
+      YOURINFRA_SSO_PASSWORDS: ${YOURINFRA_SSO_PASSWORDS:-}
+      # Operations (README, "Monitoring YourInfra"): metrics token, log format, audit retention.
+      YOURINFRA_METRICS_TOKEN: ${YOURINFRA_METRICS_TOKEN:-}
+      YOURINFRA_LOG_FORMAT: ${YOURINFRA_LOG_FORMAT:-}
+      YOURINFRA_AUDIT_RETENTION_DAYS: ${YOURINFRA_AUDIT_RETENTION_DAYS:-}
+      # A proxy for services on the internet only: OpenAI, DeepSeek, MAC vendors, ntfy, the SSO provider.
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
       YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
       YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
       YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}
@@ -171,8 +192,9 @@ docker compose exec app python manage.py createsuperuser
 
 Open <http://127.0.0.1:8000/>. The database is in the `yourinfra-data` volume, which `docker compose down` keeps. Compose publishes the port on the loopback address only; see "Network access" below.
 
-- The secret key needs at least 32 characters. Keep it: changing it signs everyone out.
-- The container migrates the database on start, runs `gunicorn` and serves static files with WhiteNoise. Requests and sign-ins are logged to its output.
+- The secret key needs at least 32 characters. Keep it: it also encrypts the authenticator secrets and the model's API key. To change it, see "Changing the secret key".
+- The container migrates the database on start, runs `gunicorn` and serves static files with WhiteNoise. Requests and sign-ins are logged to its output. Run one container per database: two would migrate it at the same time.
+- `python manage.py housekeeping` removes expired sessions and, with `YOURINFRA_AUDIT_RETENTION_DAYS`, old audit entries. Run it daily, e.g. `docker compose exec -T app python manage.py housekeeping` from cron.
 - `/healthz/` answers `200 ok` without signing in.
 
 ### Network access
@@ -197,8 +219,8 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # An agent answer may take as long as the time limit in Assistant settings (90 s by default).
-        proxy_read_timeout 600s;
+        # An agent answer takes up to the time limit in Assistant settings: 90 s by default, at most 600 s.
+        proxy_read_timeout 610s;
     }
 
     # Only with the remote profile; then YOURINFRA_GUACAMOLE_URL=https://inventory.example.com/guacamole
@@ -227,6 +249,33 @@ Make a backup (see "Backups"), change the image tag and recreate the container: 
 - The network scan is new. Where Assistant settings were saved in the application it starts switched off there; otherwise it is on unless `YOURINFRA_SCAN=0`. Each network can limit or forbid it under Networks.
 - Remote sessions in the browser need the permission "Can open a remote session to a device", which only administrators have at first, and the Guacamole services of the `remote` profile.
 - Behind a reverse proxy, let a request take as long as the assistant's time limit (see the nginx example above).
+
+From 0.2.3 and earlier to 0.2.4:
+
+- The SQLite database switches to WAL on the first start: `yourinfra.sqlite3-wal` and `-shm` appear beside it and belong to it. Copy the files only with the application stopped; `backup_db` is safe at any time and writes one file.
+- New indexes are built on the first start. Asset IDs that differ only in letter case get a unique index as soon as no two records collide; until then the log names them at each start.
+- The assistant's time limit is at most 600 s; a saved value above that is lowered.
+- An account asks one model question at a time, and at most four are answered at once (`YOURINFRA_AGENT_CONCURRENCY`); only one network scan runs at a time.
+- OpenAI, DeepSeek, the MAC vendor lookup, an `https://` ntfy topic and the sign-in provider go through `HTTPS_PROXY` when it is set; `NO_PROXY` applies. Model servers, Proxmox and the monitor on your network never do.
+
+### Without internet access
+
+Once running, YourInfra needs no internet connection. Its pages load nothing from outside. The features that use the internet stay off unless you set them: single sign-on, OpenAI and DeepSeek, and the MAC vendor lookup.
+
+- **The image.** On a machine with internet access, pull and save it: `docker pull mar0ls/yourinfra:0.2.4`, then `docker save mar0ls/yourinfra:0.2.4 | gzip > yourinfra.tar.gz`. Copy the file over and run `docker load -i yourinfra.tar.gz`. For the `remote` profile, do the same with `guacamole/guacd:1.6.0` and `guacamole/guacamole:1.6.0`.
+- **The model.** Run Ollama or vLLM on your network (see "Connecting a model"), with the model downloaded where the internet is reachable and copied over. `YOURINFRA_ALLOW_CLOUD=0` forbids the external services, also in Assistant settings.
+- **The clock.** Two-factor codes need the server's clock to be correct, so point the host at an NTP server on your network.
+- **Your own CA.** A sign-in provider, model server or ntfy server can use a certificate from your own CA. In that case, give the container the CA certificate in PEM format and set `SSL_CERT_FILE` to its path. The public CAs stay trusted. Without the CA certificate, the log shows `CERTIFICATE_VERIFY_FAILED` and the sign-in page says that the provider cannot be reached.
+
+```yaml
+services:
+  app:
+    environment:
+      SSL_CERT_FILE: /etc/yourinfra/ca.pem
+    volumes:
+      - yourinfra-data:/data
+      - ./ca.pem:/etc/yourinfra/ca.pem:ro
+```
 
 ## Without Docker
 
@@ -308,7 +357,17 @@ docker compose exec -T db pg_dump -U yourinfra -Fc yourinfra \
   | docker compose exec -T -e YOURINFRA_BACKUP_PASSPHRASE app python manage.py encrypt_backup - - > yourinfra.dump.enc
 ```
 
-The running database is **not** encrypted by the application; only the authenticator secrets in it are, with a key derived from `YOURINFRA_SECRET_KEY`. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker or an encrypted ZFS dataset). Keep the secret key with your recovery material: after restoring with another key, two-factor sign-in works only with recovery codes until it is set up again.
+The running database is **not** encrypted by the application; only the authenticator secrets and the model's API key in it are, with a key derived from `YOURINFRA_SECRET_KEY`. Put the data volume on an encrypted disk (LUKS, FileVault, BitLocker or an encrypted ZFS dataset). Keep the secret key with your recovery material: after restoring with another key, two-factor sign-in works only with recovery codes until it is set up again.
+
+The live SQLite database uses WAL, so `yourinfra.sqlite3-wal` holds the latest writes until SQLite moves them into the main file. Back it up with `backup_db`, or copy all three files with the application stopped.
+
+### Changing the secret key
+
+After a leak, or on a schedule, without signing everyone out or losing the authenticator secrets:
+
+1. Set the new key in `YOURINFRA_SECRET_KEY` and the old one in `YOURINFRA_SECRET_KEY_FALLBACKS` (several are comma separated), and recreate the container. Sessions and stored secrets made with the old key still open.
+2. Seal the stored secrets with the new key: `docker compose exec app python manage.py rotate_secrets`.
+3. Remove `YOURINFRA_SECRET_KEY_FALLBACKS` and recreate the container. Sessions signed with the old key end then; after a leak, do this at once.
 
 ## Permissions
 
@@ -422,6 +481,22 @@ python manage.py sync_uptime --every 30   # keep running
 
 If a sync fails, the last measurements stay and are marked as such.
 
+### Monitoring YourInfra
+
+Set `YOURINFRA_METRICS_TOKEN` to serve Prometheus metrics at `/metrics`, with that token as a bearer token; without it the path answers 404. They cover the counts of devices, racks, networks and addresses, devices with an expired warranty, linked monitors by state and the time of the last monitor read, audit entries by action, the size of the SQLite file, and assistant questions and network scans by outcome (`answered`, `stopped`, `busy`, `error`) with their duration.
+
+```yaml
+scrape_configs:
+  - job_name: yourinfra
+    scheme: https
+    authorization:
+      credentials: <YOURINFRA_METRICS_TOKEN>
+    static_configs:
+      - targets: [inventory.example.com]
+```
+
+`YOURINFRA_LOG_FORMAT=json` writes one JSON object per line, for Loki, Elasticsearch or another collector: the application's messages with `time`, `level`, `logger` and `message`, and gunicorn's request log with the client, method, path, status and duration. The default is plain text.
+
 ## Alerts
 
 `notify_attention` prints the same reminders as the overview: expired or ending warranty, duplicate addresses, devices without a location and ports without a cable.
@@ -500,7 +575,7 @@ Inside a container `127.0.0.1` is the container itself. Use `host.docker.interna
 docker compose exec app python manage.py check_model
 ```
 
-It sends one short request and prints the address used, or the reason for the failure with the server's answer. YourInfra asks vLLM to skip the model's thinking step, and retries without the optional request fields if a server rejects them. The agent asks for up to 1500 tokens per step on top of its instructions and the records it reads, so give the model a context of at least 16k tokens.
+It sends one short request and prints the address used, or the reason for the failure with the server's answer. Where the internet is reached through a proxy, set `HTTPS_PROXY` (and `NO_PROXY` for local names): OpenAI and DeepSeek use it, an Ollama or vLLM server never does. YourInfra asks vLLM to skip the model's thinking step, and retries without the optional request fields if a server rejects them. The agent asks for up to 1500 tokens per step on top of its instructions and the records it reads, so give the model a context of at least 16k tokens.
 
 Without the agent, the model turns the typed question into one of the commands above; only the question is sent to it, not inventory data.
 
@@ -529,7 +604,8 @@ The model can search devices, read one device (without its notes), list racks an
 - Serial numbers, Service Tags, IP and MAC addresses, the address in a management URL, and the asset ID of a new device are accepted only if they appear in your text or in a tool result, as a whole word. A new asset ID may also continue a series that `next_asset_id` returned. A height other than 1U must be in your text, and a device is placed in a rack only if your text names that rack. IP and MAC addresses from your text that no card uses are listed under the answer, and so are proposals the application refused.
 - Devices of a pasted list that come without asset IDs are numbered `DEV-…`; "Edit before saving" changes a single one.
 - The model is offered only the tools your permissions allow.
-- One question takes at most 10 steps and 90 seconds. Raise the time under Assistant settings (or `YOURINFRA_AGENT_TIME_LIMIT`) for a slow or reasoning model. A reverse proxy needs a read timeout above that.
+- One question takes at most 10 steps and 90 seconds. Raise the time under Assistant settings (or `YOURINFRA_AGENT_TIME_LIMIT`) for a slow or reasoning model, up to 600 seconds. A reverse proxy needs a read timeout above that. The page counts the seconds while it waits.
+- A question holds a worker of the application until it is answered, so an account asks one at a time and at most `YOURINFRA_AGENT_CONCURRENCY` (default 4) are answered at once; a question over that limit is refused with a message. Only one network scan runs at a time.
 
 Your text, the last few questions and answers of the conversation, and the records the tools return are sent to the model. A local Ollama or vLLM keeps them on your network; an external service has to be allowed first. It was tested with `qwen3.5:4b` on Ollama, which takes 30 to 60 seconds for an example like the one above.
 
@@ -601,6 +677,15 @@ Accounts need the permission "Can open a remote session to a device" (administra
 | `YOURINFRA_MAC_LOOKUP` | `1` offers an online lookup of MAC vendors, per question |
 | `YOURINFRA_ARP_HOSTS`, `YOURINFRA_SSH_KEY`, `YOURINFRA_SSH_KNOWN_HOSTS` | Hosts whose ARP tables a scan reads, see "Network scan" |
 | `YOURINFRA_GUACAMOLE_URL`, `YOURINFRA_GUACAMOLE_KEY` | Sessions in the browser, see "Remote sessions" |
+| `YOURINFRA_AGENT_TIME_LIMIT` | Seconds for one assistant question, 30 to 600. Default 90 |
+| `YOURINFRA_AGENT_CONCURRENCY` | Model questions answered at once, all accounts together. Default 4, `0` for no limit |
+| `YOURINFRA_SECRET_KEY_FALLBACKS` | Earlier secret keys while changing it, comma separated, see "Changing the secret key" |
+| `YOURINFRA_SSO_ISSUER`, `YOURINFRA_SSO_CLIENT_ID`, `YOURINFRA_SSO_CLIENT_SECRET`, `YOURINFRA_SSO_LABEL`, `YOURINFRA_SSO_SCOPES`, `YOURINFRA_SSO_USERNAME_CLAIM`, `YOURINFRA_SSO_GROUPS_CLAIM`, `YOURINFRA_SSO_ADMIN_GROUP`, `YOURINFRA_SSO_NEW_ACCOUNTS`, `YOURINFRA_SSO_PASSWORDS` | Single sign-on, see "Single sign-on" |
+| `YOURINFRA_METRICS_TOKEN` | Bearer token for `/metrics`; unset, the path answers 404 |
+| `YOURINFRA_LOG_FORMAT` | `text` (default) or `json` |
+| `YOURINFRA_AUDIT_RETENTION_DAYS` | `housekeeping` removes audit entries older than this. Default `0`, keep all |
+| `HTTPS_PROXY`, `NO_PROXY` | Proxy for services on the internet only, see "Connecting a model" |
+| `SSL_CERT_FILE` | PEM file with your own CA, trusted besides the public ones; see "Without internet access" |
 
 ## Accounts and sign-in
 
@@ -615,6 +700,26 @@ The audit log at `/audit/` is read-only and needs `view_auditentry`.
 - 20 for one account, across addresses. Someone who knows an account name can therefore lock it out for a while.
 
 Sign-ins, failures and blocked attempts are logged with the account and address.
+
+### Single sign-on
+
+YourInfra can sign people in through an OpenID Connect provider such as Keycloak, Microsoft Entra ID, Authentik or Google. Register a confidential client there with the redirect address `https://<your host>/login/sso/callback/`, then set:
+
+```sh
+YOURINFRA_SSO_ISSUER=https://id.example.com/realms/it   # the issuer, without /.well-known/openid-configuration
+YOURINFRA_SSO_CLIENT_ID=yourinfra
+YOURINFRA_SSO_CLIENT_SECRET=...
+YOURINFRA_SSO_LABEL=Keycloak                            # the button reads "Sign in with Keycloak"
+```
+
+The sign-in uses the authorization code flow with PKCE, a state and a nonce. The ID token is taken from the provider's token endpoint over verified HTTPS, and its issuer, audience, expiry and nonce are checked.
+
+- **Which account.** The first sign-in links the provider's identity (its `sub`) to the account whose user name equals `preferred_username`, ignoring case; later ones follow that link, also after a rename at the provider. `YOURINFRA_SSO_USERNAME_CLAIM` names another claim, such as `email` or `upn`. Choose one that users cannot change themselves, because it decides which existing account they get.
+- **New people.** By default someone without an account is refused. `YOURINFRA_SSO_NEW_ACCOUNTS=viewer` creates the account with only the "view" permissions (not the audit log); give it more under Accounts.
+- **Administrators.** With `YOURINFRA_SSO_ADMIN_GROUP=yourinfra-admins`, membership in that group (claim `groups`, or `YOURINFRA_SSO_GROUPS_CLAIM`) makes the account an administrator at each sign-in, and its absence takes that away. The claim may also come from the userinfo endpoint.
+- **Passwords.** `YOURINFRA_SSO_PASSWORDS=off` leaves password sign-in to administrators only, for when the provider is down. Accounts created through the provider have no password.
+- **Second factor.** A session opened through the provider is not asked for the local authenticator, and `YOURINFRA_REQUIRE_2FA` does not apply to it: require the second factor at the provider. Pages that ask for the current password send an account without one to the provider to sign in again instead.
+- Signing out ends the session in YourInfra, not at the provider.
 
 ### Two-factor sign-in
 

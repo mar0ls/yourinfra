@@ -1,19 +1,19 @@
 <div class="chat-title page-head"><div><h1>Assistant</h1>
 <p class="subtitle">{% if agent_available %}Ask about the inventory, or paste a label, command output or an invoice line to add or fill in devices.{% else %}Find equipment, check service status or prepare a rack move.{% endif %}</p></div></div>
 {% if model_problem %}<p class="alert alert-warning" role="status">The model is not used. {{ model_problem }}{% if user.is_superuser %} <a href="{% url 'assistant_settings' %}">Assistant settings</a>{% endif %}</p>{% endif %}
-<div class="chat">
+<div class="chat{% if not conversations %} chat-solo{% endif %}">
+  {% if conversations %}
   <details class="chat-side"{% if not in_panel %} open{% endif %}>
     <summary>Conversations</summary>
     <form method="post">{% csrf_token %}{% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
       <button class="button chat-new" name="new_conversation" value="1">{% include 'infra/_icon.html' with name='plus' %}New conversation</button>
-      {% if conversations %}
       <ul class="chats-list">
         {% for item in conversations %}<li{% if item.pk == conversation.pk %} class="is-current"{% endif %}><button class="chat-open" name="open_conversation" value="{{ item.pk }}"{% if item.pk == conversation.pk %} aria-current="true"{% endif %}><span>{{ item.title }}</span><time datetime="{{ item.updated|date:'c' }}">{{ item.updated|date:'Y-m-d H:i' }}</time></button><button class="chat-delete" name="delete_conversation" value="{{ item.pk }}" aria-label="Delete conversation: {{ item.title }}" title="Delete">{% include 'infra/_icon.html' with name='trash' %}</button></li>{% endfor %}
       </ul>
       <p class="chats-foot"><span class="muted">Saved for your account until deleted.</span><button class="button ghost" name="clear_history" value="1">Delete all</button></p>
-      {% endif %}
     </form>
   </details>
+  {% endif %}
   <div class="chat-main">
     <div class="chat-log">
       {% if thread %}
@@ -60,7 +60,7 @@
 
     <div class="composer-wrap">
       {% if error %}<p class="alert alert-danger" id="form-error" role="alert">{{ error }}</p>{% endif %}
-      <form method="post" id="assistant-form" class="composer"{% if photo_available %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
+      <form method="post" id="assistant-form" class="composer"{% if agent_available %} data-time-limit="{{ time_limit }}"{% endif %}{% if photo_available %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
         {% if in_panel %}<input type="hidden" name="panel" value="1">{% endif %}
         {% if conversation %}<input type="hidden" name="conversation" value="{{ conversation.pk }}">{% endif %}
         <label for="question" class="visually-hidden">Question or command</label>

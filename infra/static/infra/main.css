@@ -347,6 +347,7 @@ input[type=file] { margin-bottom: var(--space-3); }
 
 /* Assistant: conversation list, messages and a composer that stays at the bottom */
 .chat { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--space-5); align-items: start; max-width: 76rem; }
+.chat-solo { grid-template-columns: minmax(0, 1fr); max-width: 60rem; }
 .chat-side { position: sticky; top: calc(var(--topbar) + var(--space-4)); min-width: 0; }
 .chat-side > summary { display: none; }
 .chat-new { width: 100%; }
@@ -395,6 +396,7 @@ input[type=file] { margin-bottom: var(--space-3); }
 .composer-notes summary { min-height: 24px; }
 .composer-notes p { margin: 0; }
 .msg-pending { margin-bottom: var(--space-4); }
+.msg-pending > span { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .agent-summary { white-space: normal; overflow-wrap: anywhere; }
 .agent-steps { margin: 0 0 var(--space-3); font-size: .875rem; }
 .agent-steps summary { cursor: pointer; min-height: 24px; color: var(--muted); }
@@ -448,6 +450,9 @@ section.narrow { max-width: 44rem; }
 .login-card h1 { margin-bottom: var(--space-4); }
 .login-card form p { display: block; }
 .login-card .button { width: 100%; }
+.login-sso { margin-bottom: var(--space-3); }
+.identity-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+.login-password summary { cursor: pointer; color: var(--muted); margin-bottom: var(--space-3); }
 .message-page { max-width: 34rem; }
 
 /* Narrow screens: one header row with the logo, search and menu */

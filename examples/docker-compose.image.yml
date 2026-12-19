@@ -1,7 +1,7 @@
 # Runs the published image. Put YOURINFRA_SECRET_KEY (at least 32 characters) in a .env file next to this one.
 services:
   app:
-    image: mar0ls/yourinfra:0.2.3
+    image: mar0ls/yourinfra:0.2.4
     restart: unless-stopped
     ports:
       # Reachable from this host only; see README, "Network access", before opening it up.
@@ -30,6 +30,27 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       YOURINFRA_SCAN: ${YOURINFRA_SCAN:-}
       YOURINFRA_AGENT_TIME_LIMIT: ${YOURINFRA_AGENT_TIME_LIMIT:-}
+      YOURINFRA_AGENT_CONCURRENCY: ${YOURINFRA_AGENT_CONCURRENCY:-}
+      # Earlier secret keys during a rotation (README, "Changing the secret key").
+      YOURINFRA_SECRET_KEY_FALLBACKS: ${YOURINFRA_SECRET_KEY_FALLBACKS:-}
+      # Sign-in through an OpenID Connect provider (README, "Single sign-on").
+      YOURINFRA_SSO_ISSUER: ${YOURINFRA_SSO_ISSUER:-}
+      YOURINFRA_SSO_CLIENT_ID: ${YOURINFRA_SSO_CLIENT_ID:-}
+      YOURINFRA_SSO_CLIENT_SECRET: ${YOURINFRA_SSO_CLIENT_SECRET:-}
+      YOURINFRA_SSO_LABEL: ${YOURINFRA_SSO_LABEL:-}
+      YOURINFRA_SSO_SCOPES: ${YOURINFRA_SSO_SCOPES:-}
+      YOURINFRA_SSO_USERNAME_CLAIM: ${YOURINFRA_SSO_USERNAME_CLAIM:-}
+      YOURINFRA_SSO_GROUPS_CLAIM: ${YOURINFRA_SSO_GROUPS_CLAIM:-}
+      YOURINFRA_SSO_ADMIN_GROUP: ${YOURINFRA_SSO_ADMIN_GROUP:-}
+      YOURINFRA_SSO_NEW_ACCOUNTS: ${YOURINFRA_SSO_NEW_ACCOUNTS:-}
+      YOURINFRA_SSO_PASSWORDS: ${YOURINFRA_SSO_PASSWORDS:-}
+      # Operations (README, "Monitoring YourInfra"): metrics token, log format, audit retention.
+      YOURINFRA_METRICS_TOKEN: ${YOURINFRA_METRICS_TOKEN:-}
+      YOURINFRA_LOG_FORMAT: ${YOURINFRA_LOG_FORMAT:-}
+      YOURINFRA_AUDIT_RETENTION_DAYS: ${YOURINFRA_AUDIT_RETENTION_DAYS:-}
+      # A proxy for services on the internet only: OpenAI, DeepSeek, MAC vendors, ntfy, the SSO provider.
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
       YOURINFRA_ARP_HOSTS: ${YOURINFRA_ARP_HOSTS:-}
       YOURINFRA_SSH_KEY: ${YOURINFRA_SSH_KEY:-}
       YOURINFRA_GUACAMOLE_URL: ${YOURINFRA_GUACAMOLE_URL:-}

@@ -20,7 +20,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from django.db.models.functions import Upper
 
-from . import arpssh, audit, macvendor, netscan
+from . import arpssh, audit, busy, macvendor, metrics, netscan
 from .assistant import ModelError, ReplyError, arp_sources, model_reply, parse_reply, time_limit, vision_config
 from .evidence import (EVIDENCE_FIELDS, FIELD_LABELS, GROUNDED, MAC_TEXT, addresses_in, comparable_reading, grounded,
                        labeled_readings, pad_macs, proposal_evidence, unclear_photo_fields, unused_addresses)
@@ -378,7 +378,7 @@ def with_asset_ids(user, given, seen, *, skip=0):
     found = next_asset_id(user, {'prefix': 'DEV', 'count': skip + len(missing)})
     asset_ids = (found.get('asset_ids') or [found['asset_id']])[skip:]
     given = list(given)
-    for index, asset_id in zip(missing, asset_ids):
+    for index, asset_id in zip(missing, asset_ids, strict=False):
         given[index] = {**given[index], 'asset_id': asset_id}
     issued = ' '.join(f'"{asset_id}"' for asset_id in asset_ids)
     return given, Seen(f'{seen}\n{issued}', getattr(seen, 'person', seen), photo_text=getattr(seen, 'photo_text', ''),
@@ -496,6 +496,15 @@ def scan_network(user, args, seen=''):
         raise ToolError('This network is not recorded. Only recorded networks are scanned; use list_networks.')
     if subnet.scan_policy == 'off':
         raise ToolError('Scanning is turned off for this network in its settings under Networks.')
+    try:
+        with busy.scan(), metrics.Timer('network_scans'):
+            return scanned_hosts(user, subnet, cidr, seen)
+    except busy.Busy as exc:
+        metrics.observe('network_scans', None, 'busy')
+        raise ToolError(str(exc)) from None
+
+
+def scanned_hosts(user, subnet, cidr, seen):
     log.info('network scan network=%s user=%r', cidr, user.get_username())
     unread = []
 
@@ -524,7 +533,7 @@ def scan_network(user, args, seen=''):
         found, unknown = netscan.services([host['ip'] for host in new[:MAX_DEVICES]], subnet.scan_gently,
                                           max(time_limit() // 2, 30))
     rows = []
-    for asset_id, host in zip(asset_ids, new):
+    for asset_id, host in zip(asset_ids, new, strict=False):
         name = host['name'].split('.')[0][:120]
         row = {'asset_id': asset_id, 'name': name if any(char.isalnum() for char in name) else host['ip'],
                'ip': host['ip'], 'role': 'lan', **({'mac': host['mac']} if host['mac'] else {})}

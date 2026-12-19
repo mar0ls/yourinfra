@@ -45,7 +45,7 @@ def vendor(mac):
     if wait > 0:
         time.sleep(wait)
     _last[0] = time.monotonic()
-    status, text = request_text(LOOKUP_URL + prefix)
+    status, text = request_text(LOOKUP_URL + prefix, internet=True)
     if status == 404:
         name = ''
     elif status == 200:

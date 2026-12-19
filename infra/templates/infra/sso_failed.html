@@ -1,0 +1,12 @@
+{% extends 'infra/base.html' %}
+{% block title %}Sign-in failed · YourInfra{% endblock %}
+{% block body %}
+<div class="login-screen single">
+<section class="login-card">
+  <h1>Sign-in failed</h1>
+  <p class="error" role="alert">{{ message }}</p>
+  <p><a class="button primary" href="{% url 'sso_login' %}">Try {{ sso_label }} again</a></p>
+  <p><a href="{% url 'login' %}">Back to sign-in</a></p>
+</section>
+</div>
+{% endblock %}
