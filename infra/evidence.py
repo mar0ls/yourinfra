@@ -1,7 +1,7 @@
 """Whether a value the model proposes was written by the person or came from a tool result.
 
 A model makes up serial numbers and addresses that look right. Each value must appear in the text it
-was given: a MAC by its digits, anything else as a whole word.
+was given, compared as what it is: an IP as an address, a MAC by its digits, anything else as a whole word.
 """
 import re
 from ipaddress import ip_address
@@ -24,13 +24,28 @@ FIELD_LABELS = {'asset_id': 'Asset ID', 'name': 'Name', 'service_tag': 'Service 
                 'height_u': 'Height (U)', 'warranty_until': 'Warranty until', 'management_url': 'Management URL'}
 
 
+def ip_values(text):
+    """The IP addresses written in the text, as addresses: 192.0.2.5 is not in 192.0.2.50."""
+    found = set()
+    for token in IPV4_TEXT.findall(text) + re.findall(r'[0-9a-f]*:[0-9a-f:.]*', text.lower()):
+        for candidate in (token, token.strip('.:')):
+            try:
+                found.add(ip_address(candidate))
+            except ValueError:
+                continue
+    return found
+
+
 def grounded(key, value, seen):
     text = seen.casefold()
     if key == 'mac':
         digits = re.sub(r'[^0-9a-f]', '', value.lower())
         return any(re.sub(r'[^0-9a-f]', '', found) == digits for found in MAC_TEXT.findall(text))
     if key == 'ip':
-        return value.casefold() in text
+        try:
+            return ip_address(value.strip().strip('[]')) in ip_values(text)
+        except ValueError:
+            pass  # the host name of a management URL
     # A whole word, so that "5" does not count as found inside 192.0.2.5 or 4c:5e.
     return re.search(rf'(?<!\w)(?<!\w[.:-]){re.escape(value.casefold())}(?!\w|[.:-]\w)', text) is not None
 
