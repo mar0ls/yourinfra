@@ -1,6 +1,6 @@
 # Nerva (Apache-2.0) names the services of scanned hosts. Built from a pinned release, because its
 # published binaries come with a Go and a golang.org/x/net that have known vulnerabilities.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:7431b4b97b9492df0caa432bb1ea7f2c82c7018d2f7a19ae682695d521b74ac2 AS nerva
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS nerva
 ARG TARGETOS TARGETARCH
 RUN git clone --quiet --depth 1 --branch v1.94.2 https://github.com/praetorian-inc/nerva /src \
     && test "$(git -C /src rev-parse HEAD)" = 5ae036404007214a8cac3dd03a37169d59595f4a
