@@ -4,6 +4,8 @@
 
 <p align="center"><strong>Self-hosted inventory of devices, racks, IP addresses and cabling for a home lab or a small site.</strong></p>
 
+<p align="center">Paste <code>dmidecode</code> output, a label or an invoice line. A local model turns it into a card, and nothing is saved until you press Save.</p>
+
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/manual/yourinfra-manual.pdf">Manual</a> ·
@@ -19,6 +21,11 @@
   <img src="https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white" alt="Python 3.11">
   <img src="https://img.shields.io/badge/django-5.2-092E20?logo=django&logoColor=white" alt="Django 5.2">
   <img src="https://img.shields.io/badge/docker-mar0ls%2Fyourinfra-2496ED?logo=docker&logoColor=white" alt="Docker image mar0ls/yourinfra">
+</p>
+
+<p align="center">
+  <img src="docs/img/agent.png" alt="The assistant proposes a new server from pasted hardware details, as a card to check and save" width="860">
+  <br><sub>The assistant is optional. It works with Ollama or vLLM; a cloud model is used only if you allow it.</sub>
 </p>
 
 <p align="center">
