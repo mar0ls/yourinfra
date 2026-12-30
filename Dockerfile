@@ -37,9 +37,9 @@ RUN apt-get update && apt-get -y upgrade \
 COPY --from=nerva /out/nerva /usr/local/bin/nerva
 COPY --from=nerva /out/LICENSE /usr/local/share/licenses/nerva/LICENSE
 
-COPY requirements.lock .
+COPY requirements.txt .
 # The packaging tools are not needed at run time and carry their own advisories.
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && pip uninstall -y setuptools wheel
 
 COPY . .
