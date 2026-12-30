@@ -282,7 +282,7 @@ services:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.in
 export YOURINFRA_DEBUG=1
 python manage.py migrate
 python manage.py createsuperuser
@@ -737,7 +737,7 @@ Besides sign-ins, requests are limited per client address, per API account and p
 
 ## Development
 
-`requirements.txt` holds version ranges; `requirements.lock` pins exact versions with hashes and is what the image and CI install. After changing the ranges run `make lock`, which recomputes it on Python 3.11 in a container (needs Docker), and commit the result. CI fails when the two files disagree. Dependabot does not update `requirements.lock`, so on its pip pull requests run `make lock` on the PR branch and push.
+`requirements.in` holds version ranges; `requirements.txt` is generated from it, pins exact versions with hashes and is what the image and CI install. After changing the ranges run `make lock`, which recomputes it on Python 3.11 in a container (needs Docker), and commit the result. CI fails when the two files disagree. Dependabot recognises this pip-compile layout and should update both files in its pip pull requests; if the `lock` job fails on one, run `make lock` on the PR branch and push.
 
 ```sh
 YOURINFRA_DEBUG=1 python manage.py test
